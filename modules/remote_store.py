@@ -782,3 +782,83 @@ def load_remote_quadrant_goals() -> pd.DataFrame:
     ) or []
     payloads = [row.get("payload") for row in rows if isinstance(row.get("payload"), dict)]
     return pd.DataFrame(payloads) if payloads else pd.DataFrame()
+
+
+# ── Filas sueltas de dataset_rows (MyJump: tomas, resumen y TE) ────────────
+# Mismo patron que las metas del cuadrante: dataset_key propio, row_key
+# deterministico (upsert: recargar no duplica) y payload JSON.
+def save_remote_dataset_row(
+    dataset_key: str, row_key: str, payload: dict[str, object], *, event_date: object = None
+) -> dict[str, int | bool]:
+    if not supabase_dataset_store_enabled():
+        return {"enabled": False, "upserted": 0}
+    clean = {key: _json_safe_value(value) for key, value in payload.items()}
+    record = {
+        "dataset_key": dataset_key,
+        "row_key": row_key,
+        "payload": clean,
+        "event_date": _dataset_event_date(event_date),
+    }
+    _, _, table = _supabase_dataset_store_config()
+    return {"enabled": True, "upserted": _upsert_dataset_records(table, [record])}
+
+
+def delete_remote_dataset_row(dataset_key: str, row_key: str) -> dict[str, int | bool]:
+    if not supabase_dataset_store_enabled():
+        return {"enabled": False, "deleted": 0}
+    _, _, table = _supabase_dataset_store_config()
+    rows = _supabase_request(
+        "DELETE",
+        table,
+        query={"dataset_key": f"eq.{dataset_key}", "row_key": f"eq.{row_key}"},
+        prefer="return=representation",
+    ) or []
+    return {"enabled": True, "deleted": len(rows)}
+
+
+def load_remote_dataset_rows(dataset_key: str, *, limit: int = 20000) -> pd.DataFrame:
+    """Payloads de un dataset_key, con su row_key (columna `_row_key`)."""
+    if not supabase_dataset_store_enabled():
+        return pd.DataFrame()
+    _, _, table = _supabase_dataset_store_config()
+    rows = _supabase_request(
+        "GET",
+        table,
+        query={
+            "select": "row_key,payload",
+            "dataset_key": f"eq.{dataset_key}",
+            "order": "event_date.asc.nullslast,row_key.asc",
+            "limit": limit,
+        },
+    ) or []
+    payloads = [
+        {**row["payload"], "_row_key": row.get("row_key")}
+        for row in rows
+        if isinstance(row.get("payload"), dict)
+    ]
+    return pd.DataFrame(payloads) if payloads else pd.DataFrame()
+
+
+def clear_remote_evaluation_fields(athlete: str, date: object, source: str, fields: list[str]) -> int:
+    """Pone en NULL columnas de una evaluacion (atleta + fecha + fuente).
+
+    `save_remote_evaluations` no escribe los NaN: borrar todas las tomas de un
+    test tiene que limpiar sus columnas de forma explicita.
+    """
+    if not supabase_evaluations_enabled() or not fields:
+        return 0
+    _, _, table = _supabase_evaluations_config()
+    payload = {EVALUATION_DB_COLUMN_MAP[field]: None for field in fields if field in EVALUATION_DB_COLUMN_MAP}
+    rows = _supabase_request(
+        "PATCH",
+        table,
+        query={
+            "athlete": f"eq.{normalize_athlete_name(athlete)}",
+            "date": f"eq.{pd.Timestamp(date).date().isoformat()}",
+            "source": f"eq.{normalize_source(source)}",
+        },
+        payload=payload,
+        prefer="return=representation",
+        evaluations=True,
+    ) or []
+    return len(rows)
