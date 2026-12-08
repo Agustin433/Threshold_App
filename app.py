@@ -29,6 +29,8 @@ import warnings
 from charts.quadrant_charts import chart_strength_quadrant as shared_chart_strength_quadrant
 from modules.athlete_report import evolution_cross_era_caption, evolution_drop_sentences
 from modules.professional_summary import cross_era_banner
+from modules.athlete_journey import build_athlete_journey
+from modules.journey_component import render_athlete_journey
 from charts.athlete_charts import (
     chart_athlete_evolution as shared_chart_athlete_evolution,
     chart_group_position as shared_chart_group_position,
@@ -7341,7 +7343,46 @@ def _athlete_options() -> list[str]:
     return known_athlete_names() or ["Sin atleta"]
 
 
-ATLETA_TABS = ("Resumen", "Evaluación", "Carga y bienestar", "Fuerza")
+ATLETA_TABS = ("Resumen", "Evaluación", "Carga y bienestar", "Fuerza", "Recorrido")
+
+
+def _render_athlete_journey_tab(ath_p: str) -> None:
+    """Atleta > Recorrido: el mismo atleta como grafo por pasos (perfil -> bienestar -> evaluacion -> hoy).
+
+    No calcula nada propio: `build_athlete_journey` arma los pasos con las
+    funciones del resumen profe, sobre las evaluaciones de la fuente elegida en
+    Resumen. Un paso sin dato se ve hueco y dice por que.
+    """
+    if not ath_p or ath_p == "Sin atleta":
+        _alert("Elegí un atleta para ver su recorrido.", "b")
+        return
+    profile_df_state = st.session_state.athlete_profile_df
+    profile_row = None
+    if profile_df_state is not None and not profile_df_state.empty and "Athlete" in profile_df_state.columns:
+        matching = profile_df_state[profile_df_state["Athlete"] == ath_p]
+        if not matching.empty:
+            profile_row = matching.iloc[-1]
+    acwr_dict = st.session_state.acwr_dict or {}
+    # Mismas fuentes que el resumen del PDF profe: historial completo si esta
+    # en sesion, si no la ventana activa (asi el recorrido no lo contradice).
+    rpe_history = st.session_state.get("rpe_history_df")
+    if not isinstance(rpe_history, pd.DataFrame) or rpe_history.empty:
+        rpe_history = st.session_state.rpe_df
+    wellness_history = st.session_state.get("wellness_history_df")
+    if not isinstance(wellness_history, pd.DataFrame) or wellness_history.empty:
+        wellness_history = st.session_state.wellness_df
+    journey = build_athlete_journey(
+        ath_p,
+        today=app_today(),
+        profile_row=profile_row,
+        jump_history=_athlete_payload_jump_df(),
+        wellness_df=wellness_history,
+        rpe_df=rpe_history,
+        raw_df=_overview_raw_history(st.session_state.raw_df),
+        acwr_df=acwr_dict.get(ath_p),
+    )
+    st.caption("Recorrido del atleta: flechas, deslizar o la barra de pasos. Los datos son los mismos de Resumen.")
+    render_athlete_journey(journey, athlete_key=re.sub(r"[^A-Za-z0-9_]", "_", ath_p))
 
 
 @st.fragment
@@ -7354,6 +7395,7 @@ def _render_atleta_view():
         lambda name: _render_evaluation_body(SOURCE_PLATFORM, athlete=name),
         _render_athlete_load_tab,
         _render_athlete_strength_tab,
+        _render_athlete_journey_tab,
     )
     for tab, renderer in zip(tabs, renderers):
         with tab:

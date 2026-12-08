@@ -25,7 +25,7 @@ APP_PY = ROOT / "app.py"
 TMP_ROOT = Path(__file__).resolve().parent / ".tmp_view_layout"
 
 VIEWS = ["Hoy", "Atleta", "Equipo", "No-Plataforma", "Reportes", "Datos"]
-ATLETA_TABS = ["Resumen", "Evaluación", "Carga y bienestar", "Fuerza"]
+ATLETA_TABS = ["Resumen", "Evaluación", "Carga y bienestar", "Fuerza", "Recorrido"]
 EQUIPO_TABS = ["Mapa y cuadrantes", "Carga del grupo", "Rankings"]
 
 # Tabla "donde quedo cada cosa": ubicacion nueva -> titulos de seccion movidos.
