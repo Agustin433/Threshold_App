@@ -2,6 +2,25 @@
 
 Resumen acumulado del trabajo de estabilizacion y consolidacion hecho hasta este checkpoint.
 
+## 2026-12-08 - Atleta > Recorrido (grafo por pasos)
+
+1. Pestana nueva "Recorrido" en Atleta (al final; las otras no cambian):
+   6 pasos (Atleta, Bienestar, Evaluacion, Perfil NM, Carga, Hoy) con un
+   grafo en canvas que crece paso a paso y converge en "Hoy". Se navega con
+   la barra de pasos, flechas del teclado o deslizando en el grafo. El paso
+   activo vuelve a Python (estado por atleta).
+2. `modules/athlete_journey.py`: datos puros, sin calculo propio. Cada paso
+   sale de las funciones del resumen profe (`wellness_summary`,
+   `weekly_load_summary`, `compute_evaluation_changes`,
+   `data_quality_alerts`, `cross_era_banner`, `build_jump_flag_rows`), con
+   las mismas fuentes que el PDF profe (historial completo antes que la
+   ventana activa). Sin dato: paso INSUFFICIENT con el motivo y nodos sin
+   valor, nunca un numero de relleno.
+3. `modules/journey_component.py`: Streamlit Custom Components v2 (inline,
+   sin build ni dependencias nuevas). Respeta `prefers-reduced-motion`.
+4. Tests: `tests/test_athlete_journey.py` (13) y
+   `tests/test_journey_component_static.py` (5).
+
 ## 2026-11-20 - PR Q: pulido profesional + primera carga
 
 1. Copy de producto (sin cambiar logica): fuera "motor P11", "reporte P2",
