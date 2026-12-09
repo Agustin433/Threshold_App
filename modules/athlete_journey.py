@@ -178,7 +178,7 @@ def _neuromuscular_step(readings: Mapping[str, object]) -> tuple[dict, list[str]
 def _acwr_node_value(readings: Mapping[str, object]) -> str | None:
     """ACWR del gate unico (`professional_acwr_reading`): valor con fecha y leyenda, o el motivo."""
     acwr = readings.get("acwr") or {}
-    if acwr.get("date") is None:
+    if not acwr.get("has_reading"):
         return None
     return _text(acwr.get("display"))
 

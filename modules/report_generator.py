@@ -1373,7 +1373,7 @@ def professional_acwr_reading(
     if reading.gated:
         text = f"No calculable ({reading.reason})"
     elif reading.value is None:
-        text = "-"
+        text = PDF_MISSING_TEXT
     else:
         text = display
     return {
@@ -1387,6 +1387,7 @@ def professional_acwr_reading(
         "text": text,
         "value_text": display if reading.value is not None else None,
         "coverage": reading.coverage,
+        "has_reading": reading.value is not None or reading.gated,
         "reading": reading,
     }
 

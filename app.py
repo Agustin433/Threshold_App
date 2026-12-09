@@ -7423,7 +7423,7 @@ def _render_athlete_summary_tab(ath_p: str) -> None:
                 render_jump_feedback([str(profile_view["reason"]), PROFILE_NO_READING_TEXT], kicker="Lectura de perfil")
 
             # ACWR
-            if summary_readings is not None and summary_readings["acwr"]["date"] is not None:
+            if summary_readings["acwr"]["has_reading"]:
                 acwr = summary_readings["acwr"]
                 if acwr["gated"]:
                     _alert(f"<b>ACWR EWMA:</b> {acwr['reason']}", "y")

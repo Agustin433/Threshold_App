@@ -401,7 +401,7 @@ def weekly_load_line_items(
     if weekly is None or weekly.empty:
         return lines
     acwr_text = str((acwr or {}).get("text") or "").strip()
-    acwr_has_row = acwr is not None and acwr.get("date") is not None
+    acwr_has_row = acwr is not None and bool(acwr.get("has_reading"))
     if coverage is not None and coverage.pct is not None:
         coverage_line = (
             f"RPE registrado en {coverage.pct:.0f}% de las sesiones de 28 días "

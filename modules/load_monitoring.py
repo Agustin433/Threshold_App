@@ -447,13 +447,17 @@ class AcwrReading:
 
 
 def _training_rows_until(acwr_df: pd.DataFrame | None, reference_date: object) -> pd.DataFrame:
-    if acwr_df is None or acwr_df.empty or "Date" not in acwr_df.columns:
+    if acwr_df is None or acwr_df.empty:
         return pd.DataFrame()
     frame = acwr_df.copy()
-    frame["Date"] = pd.to_datetime(frame["Date"], errors="coerce").dt.normalize()
-    frame = frame.dropna(subset=["Date"]).sort_values("Date")
-    if reference_date is not None:
-        frame = frame[frame["Date"] <= pd.Timestamp(reference_date).normalize()]
+    if "Date" in frame.columns:
+        frame["Date"] = pd.to_datetime(frame["Date"], errors="coerce").dt.normalize()
+        frame = frame.dropna(subset=["Date"]).sort_values("Date")
+        if reference_date is not None:
+            frame = frame[frame["Date"] <= pd.Timestamp(reference_date).normalize()]
+    else:
+        # Frames armados a mano sin fecha: la ultima fila (regla de latest_training_day_row).
+        frame["Date"] = pd.NaT
     if "Dia_Estado" in frame.columns:
         return frame[frame["Dia_Estado"].ne(DAY_STATUS_REST)]
     if "sRPE_diario" not in frame.columns:
@@ -490,8 +494,8 @@ def acwr_reading(
         return AcwrReading(None, None, False, "", None, reference)
     row = rows.iloc[-1]
     value, reason = _row_acwr(row, register_text)
-    date = pd.Timestamp(row["Date"])
-    coverage = coverage_from_acwr_frame(acwr_df, date)
+    date = pd.Timestamp(row["Date"]) if pd.notna(row["Date"]) else None
+    coverage = coverage_from_acwr_frame(acwr_df, date) if date is not None else None
     return AcwrReading(value, date, bool(reason), reason, coverage, reference)
 
 
@@ -504,6 +508,7 @@ def weekly_acwr_gate(acwr_df: pd.DataFrame | None, reference_date: object | None
     """
     columns = ["week_start", "date", "value", "gated"]
     rows = _training_rows_until(acwr_df, reference_date)
+    rows = rows.dropna(subset=["Date"]) if not rows.empty else rows
     if rows.empty:
         return pd.DataFrame(columns=columns)
     rows = rows.assign(week_start=rows["Date"] - pd.to_timedelta(rows["Date"].dt.day_of_week, unit="D"))
