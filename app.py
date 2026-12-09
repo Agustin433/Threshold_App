@@ -29,7 +29,7 @@ import warnings
 from charts.quadrant_charts import chart_strength_quadrant as shared_chart_strength_quadrant
 from modules.athlete_report import evolution_cross_era_caption, evolution_drop_sentences
 from modules.professional_summary import cross_era_banner
-from modules.athlete_journey import build_athlete_journey
+from modules.athlete_journey import build_athlete_journey_from_state
 from modules.journey_component import render_athlete_journey
 from charts.athlete_charts import (
     chart_athlete_evolution as shared_chart_athlete_evolution,
@@ -7505,39 +7505,20 @@ ATLETA_TABS = ("Resumen", "Evaluación", "Carga y bienestar", "Fuerza", "Recorri
 def _render_athlete_journey_tab(ath_p: str) -> None:
     """Atleta > Recorrido: el mismo atleta como grafo por pasos (perfil -> bienestar -> evaluacion -> hoy).
 
-    No calcula nada propio: `build_athlete_journey` arma los pasos con las
-    funciones del resumen profe, sobre las evaluaciones de la fuente elegida en
-    Resumen. Un paso sin dato se ve hueco y dice por que.
+    Sin ruta de datos propia: el `state` es el de `_athlete_report_payload`
+    (Resumen y "Lo que lograste": snapshot del reporte con el `jump_df` de la
+    fuente elegida en Resumen) y las lecturas salen de
+    `professional_summary_readings`, la misma funcion que arma las paginas 1 y
+    2 del PDF profe. Un paso sin dato se ve hueco y dice por que.
     """
     if not ath_p or ath_p == "Sin atleta":
         _alert("Elegí un atleta para ver su recorrido.", "b")
         return
-    profile_df_state = st.session_state.athlete_profile_df
-    profile_row = None
-    if profile_df_state is not None and not profile_df_state.empty and "Athlete" in profile_df_state.columns:
-        matching = profile_df_state[profile_df_state["Athlete"] == ath_p]
-        if not matching.empty:
-            profile_row = matching.iloc[-1]
-    acwr_dict = st.session_state.acwr_dict or {}
-    # Mismas fuentes que el resumen del PDF profe: historial completo si esta
-    # en sesion, si no la ventana activa (asi el recorrido no lo contradice).
-    rpe_history = st.session_state.get("rpe_history_df")
-    if not isinstance(rpe_history, pd.DataFrame) or rpe_history.empty:
-        rpe_history = st.session_state.rpe_df
-    wellness_history = st.session_state.get("wellness_history_df")
-    if not isinstance(wellness_history, pd.DataFrame) or wellness_history.empty:
-        wellness_history = st.session_state.wellness_df
-    journey = build_athlete_journey(
-        ath_p,
-        today=app_today(),
-        profile_row=profile_row,
-        jump_history=_athlete_payload_jump_df(),
-        wellness_df=wellness_history,
-        rpe_df=rpe_history,
-        raw_df=_overview_raw_history(st.session_state.raw_df),
-        acwr_df=acwr_dict.get(ath_p),
-    )
-    st.caption("Recorrido del atleta: flechas, deslizar o la barra de pasos. Los datos son los mismos de Resumen.")
+    ensure_load_state(ensure_base_state=False)
+    state = _current_report_state_snapshot(include_history_extras=True)
+    state["jump_df"] = _athlete_payload_jump_df()
+    journey = build_athlete_journey_from_state(state, ath_p, today=app_today())
+    st.caption("Recorrido del atleta: flechas, deslizar o la barra de pasos. Los datos son los mismos del PDF profe.")
     render_athlete_journey(journey, athlete_key=re.sub(r"[^A-Za-z0-9_]", "_", ath_p))
 
 

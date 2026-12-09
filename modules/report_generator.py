@@ -1354,6 +1354,37 @@ def _professional_load_quality_gate(state: dict[str, pd.DataFrame | None], athle
     return bool(reason), reason
 
 
+def professional_acwr_reading(state: dict[str, pd.DataFrame | None], athlete: str) -> dict[str, object]:
+    """ACWR EWMA tal como lo muestra el PDF profe (fila "ACWR EWMA" de Carga interna).
+
+    Una sola lectura para el PDF y Atleta > Recorrido:
+    - gated: el modelo (`calc_acwr`) lo dejo en NaN; `reason` dice por que
+      (con cobertura < 70%, el pedido de registro con la proyeccion de PR S).
+    - si no: el valor del ultimo dia entrenado, con su fecha si es anterior
+      a hoy ("ACWR al 20/11: 1.12") y la leyenda de cronica en formacion.
+    """
+    acwr_row = _latest_acwr_row(state, athlete)
+    acwr_value = _coerce_float(acwr_row.get("ACWR_EWMA")) if acwr_row is not None else None
+    gated, reason = _professional_load_quality_gate(state, athlete)
+    acwr_coverage = _athlete_acwr_coverage(state, athlete)
+    forming = bool(acwr_value is not None and acwr_coverage is not None and acwr_coverage.forming)
+    formation_text = acwr_coverage.formation_text if forming else ""
+    shown = _acwr_dated_text(acwr_value, acwr_row) + (f" · {formation_text}" if formation_text else "")
+    text = f"No calculable ({reason})" if gated else shown
+    value_text = shown if not gated and acwr_value is not None else None
+    return {
+        "gated": bool(gated),
+        "reason": reason,
+        "value": None if gated else acwr_value,
+        "date": acwr_row.get("Date") if acwr_row is not None else None,
+        "forming": forming,
+        "formation_text": formation_text,
+        "text": text,
+        "value_text": value_text,
+        "coverage": acwr_coverage,
+    }
+
+
 def _cmj_series(state: dict[str, pd.DataFrame | None], athlete: str) -> list[tuple[str, float]]:
     jdf = state.get("jump_df")
     if jdf is None or jdf.empty or "Athlete" not in jdf.columns or "CMJ_cm" not in jdf.columns:
@@ -8561,6 +8592,85 @@ def _build_professional_composite_profile_payload(
     }
 
 
+def professional_summary_readings(
+    state: dict[str, pd.DataFrame | None],
+    athlete: str,
+    *,
+    today: object | None = None,
+    change_payload: dict[str, object] | None = None,
+    composite_profile: dict[str, object] | None = None,
+) -> dict[str, object]:
+    """Las lecturas del resumen ejecutivo del PDF profe (paginas 1 y 2), como datos.
+
+    La usan el PDF y Atleta > Recorrido, sobre el mismo `state` (el snapshot
+    de `_current_report_state_snapshot` con el `jump_df` de Resumen): mismo
+    historial preparado con `profile_df` (cohorte), mismo perfil compuesto,
+    misma carga semanal con la cobertura de sRPE y el mismo ACWR. El PDF le
+    pasa `change_payload` y `composite_profile` que ya armo para no
+    recalcularlos.
+    """
+    from modules import professional_summary as psum
+    from modules.reference_engine import comparison_group_gap
+
+    summary_today = pd.Timestamp(today if today is not None else _professional_report_today()).normalize()
+    history = _professional_jump_history(state, athlete)
+    if change_payload is None:
+        change_payload = _build_professional_change_payload(state, athlete)
+    if composite_profile is None:
+        composite_profile = _build_professional_composite_profile_payload(state, athlete)
+    delta_df = change_payload.get("delta_df")
+    profile_row = composite_profile.get("profile_row") if composite_profile.get("state") != "missing" else None
+    z_rows = radar_fallback_rows(profile_row) if profile_row is not None else []
+    profile_df = _state_profile_df(state)
+    profile_gap = None
+    if profile_row is not None and not z_rows:
+        profile_gap = comparison_group_gap(_professional_jump_history(state, "Todos"), profile_df, athlete)
+    athlete_profile = None
+    if isinstance(profile_df, pd.DataFrame) and not profile_df.empty and "Athlete" in profile_df.columns:
+        match = profile_df[_professional_athlete_mask(profile_df["Athlete"], athlete)]
+        if not match.empty:
+            athlete_profile = match.iloc[-1]
+
+    rpe_history = _individual_history_frame(state, "rpe_history_df", "rpe_df")
+    raw_history = _individual_raw_history(state)
+    weekly = psum.weekly_load_summary(
+        rpe_history,
+        raw_history,
+        (state.get("acwr_dict") or {}).get(athlete),
+        athlete,
+        today=summary_today,
+    )
+    coverage = athlete_registration_coverage(state, athlete, summary_today)
+    acwr_coverage = _athlete_acwr_coverage(state, athlete)
+    wellness_history = _individual_history_frame(state, "wellness_history_df", "wellness_df")
+    return {
+        "athlete": athlete,
+        "today": summary_today,
+        "athlete_profile": athlete_profile,
+        "history": history,
+        "latest": psum.latest_evaluation(history),
+        "delta_df": delta_df,
+        "change_rows": psum.summary_change_rows(delta_df),
+        "alert_items": psum.data_quality_alert_items(history, delta_df, today=summary_today),
+        "cross_era_item": psum.cross_era_item(delta_df),
+        "composite_profile": composite_profile,
+        "profile_row": profile_row,
+        "profile_z_rows": z_rows,
+        "profile_caption": radar_reference_caption(profile_row) if profile_row is not None and z_rows else "",
+        "profile_gap": profile_gap,
+        "weekly": weekly,
+        "rpe_history": rpe_history,
+        "coverage": coverage,
+        "acwr_coverage": acwr_coverage,
+        "load_items": psum.weekly_load_line_items(
+            weekly, rpe_history, athlete, coverage=coverage, acwr_coverage=acwr_coverage
+        ),
+        "acwr": professional_acwr_reading(state, athlete),
+        "wellness_history": wellness_history,
+        "wellness": psum.wellness_summary(wellness_history, athlete, today=summary_today),
+    }
+
+
 def _build_professional_change_payload(
     state: dict[str, pd.DataFrame | None],
     athlete: str,
@@ -8848,9 +8958,9 @@ def _build_professional_load_tolerance_payload(
     elif _coerce_float(internal_load.get("weekly_change")) is not None:
         change_text = _professional_number_text(internal_load.get("weekly_change"), digits=0, unit="UA")
 
-    acwr_gated, acwr_gate_reason = _professional_load_quality_gate(state, athlete)
+    acwr_reading = professional_acwr_reading(state, athlete)
+    acwr_gated, acwr_gate_reason = bool(acwr_reading["gated"]), str(acwr_reading["reason"] or "")
     gate_text = f"No calculable ({acwr_gate_reason})" if acwr_gated else None
-    acwr_coverage = _athlete_acwr_coverage(state, athlete)
     registration = athlete_registration_coverage(state, athlete)
 
     # Monotonia/strain: el modelo ya las anula en semanas con sesiones sin
@@ -8950,17 +9060,7 @@ def _build_professional_load_tolerance_payload(
             if registration is not None and registration.pct is not None
             else PDF_MISSING_TEXT,
         ),
-        (
-            "ACWR EWMA",
-            gate_text
-            if acwr_gated
-            else _acwr_dated_text(acwr_value, acwr_row)
-            + (
-                f" · {acwr_coverage.formation_text}"
-                if acwr_value is not None and acwr_coverage is not None and acwr_coverage.forming
-                else ""
-            ),
-        ),
+        ("ACWR EWMA", str(acwr_reading["text"])),
         (
             "Zona ACWR",
             PROFESSIONAL_ACWR_GATED_ZONE_TEXT
@@ -13029,10 +13129,14 @@ def _generate_professional_profile_pdf_reportlab(
     # de siempre queda como anexo, sin cambios de contenido. ──────────────
     from modules import professional_summary as psum
 
-    summary_today = _professional_report_today()
-    summary_history = _professional_jump_history(state, report_athlete)
-    summary_latest = psum.latest_evaluation(summary_history)
-    summary_alerts = psum.data_quality_alerts(summary_history, change_payload.get("delta_df"), today=summary_today)
+    # Las mismas lecturas que Atleta > Recorrido (una sola funcion para los dos).
+    summary_readings = professional_summary_readings(
+        state, report_athlete, change_payload=change_payload, composite_profile=composite_profile
+    )
+    summary_today = summary_readings["today"]
+    summary_history = summary_readings["history"]
+    summary_latest = summary_readings["latest"]
+    summary_alerts = [item.text for item in summary_readings["alert_items"]]
     summary_data_until = _athlete_data_until(state, report_athlete)
     summary_print_charts: list[str] = []
 
@@ -13071,10 +13175,11 @@ def _generate_professional_profile_pdf_reportlab(
             flow.append(Spacer(1, 3 * mm))
 
         flow.append(_summary_section("Cambios vs evaluación anterior"))
-        change_rows = psum.summary_change_rows(change_payload.get("delta_df"))
+        change_rows = summary_readings["change_rows"]
         if change_rows:
             flow.append(_dataframe_table(pd.DataFrame(change_rows), col_widths_mm=[42, 26, 18, 30, 18, 40]))
-            banner = psum.cross_era_banner(change_payload.get("delta_df"))
+            cross_era = summary_readings["cross_era_item"]
+            banner = cross_era.text if cross_era is not None else None
             if banner:
                 flow.append(
                     _box(
@@ -13140,7 +13245,7 @@ def _generate_professional_profile_pdf_reportlab(
         if map_flow or radar_flow:
             flow.append(_two_column(map_flow or None, radar_flow or None, left_width_mm=85, right_width_mm=89))
             flow.append(Spacer(1, 2 * mm))
-        z_rows = radar_fallback_rows(profile_row) if profile_row is not None else []
+        z_rows = summary_readings["profile_z_rows"]
         if z_rows:
             flow.append(
                 _dataframe_table(
@@ -13150,20 +13255,16 @@ def _generate_professional_profile_pdf_reportlab(
                     col_widths_mm=[32, 24, 44, 74],
                 )
             )
-            flow.append(_p(radar_reference_caption(profile_row), "ProfMuted"))
+            flow.append(_p(summary_readings["profile_caption"], "ProfMuted"))
         elif profile_row is None:
             flow.append(_p("Sin perfil con referencia para esta evaluación.", "ProfMuted"))
+        elif summary_readings["profile_gap"]:
+            flow.append(_p(f"Sin cohorte de referencia: {summary_readings['profile_gap']}.", "ProfMuted"))
         return flow
 
     def _summary_load_page() -> list[object]:
         flow: list[object] = []
-        weekly = psum.weekly_load_summary(
-            _individual_history_frame(state, "rpe_history_df", "rpe_df"),
-            _individual_raw_history(state),
-            (state.get("acwr_dict") or {}).get(report_athlete),
-            report_athlete,
-            today=summary_today,
-        )
+        weekly = summary_readings["weekly"]
         first_week = pd.Timestamp(weekly["week_start"].iloc[0])
         flow.append(
             _summary_header(
@@ -13181,20 +13282,14 @@ def _generate_professional_profile_pdf_reportlab(
             summary_print_charts.append("carga")
             flow.append(load_image)
             flow.append(_p(SUMMARY_LOAD_NOTE, "ProfMuted"))
-        load_lines = psum.weekly_load_lines(
-            weekly,
-            _individual_history_frame(state, "rpe_history_df", "rpe_df"),
-            report_athlete,
-            coverage=athlete_registration_coverage(state, report_athlete, summary_today),
-            acwr_coverage=_athlete_acwr_coverage(state, report_athlete),
-        )
+        load_lines = [item.text for item in summary_readings["load_items"]]
         if load_lines:
             flow.append(_box([_p(line, "ProfBody") for line in load_lines], padding=5))
         flow.append(Spacer(1, 3 * mm))
 
         flow.append(_summary_section("Bienestar diario"))
-        wellness_history = _individual_history_frame(state, "wellness_history_df", "wellness_df")
-        wellness = psum.wellness_summary(wellness_history, report_athlete, today=summary_today)
+        wellness_history = summary_readings["wellness_history"]
+        wellness = summary_readings["wellness"]
         if wellness is not None:
             from charts.athlete_charts import chart_tolerance
 

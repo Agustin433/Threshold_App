@@ -2,6 +2,35 @@
 
 Resumen acumulado del trabajo de estabilizacion y consolidacion hecho hasta este checkpoint.
 
+## 2026-12-09 - PR V: Recorrido con los mismos datos que Resumen y el PDF profe
+
+1. Bug de PR #54: Recorrido leia el `jump_df` de sesion, preparado sin
+   `profile_df` (sin cohorte), y Perfil NM decia "sin senal dominante" donde
+   el PDF daba z ~ +1.6. Carga mostraba el ACWR sin la cobertura de sRPE de
+   PR S.
+2. `report_generator.professional_summary_readings(state, athlete)`: una
+   sola funcion con las lecturas de las paginas 1 y 2 del PDF profe
+   (historial con cohorte, perfil compuesto y tabla de z, carga semanal con
+   cobertura, ACWR, bienestar). La usan el PDF y Recorrido; el `state` de
+   Recorrido es el de `_athlete_report_payload` (Resumen).
+   `professional_acwr_reading`: la fila "ACWR EWMA" del PDF (gate con motivo,
+   "ACWR al dd/mm", leyenda de cronica en formacion), compartida.
+3. Perfil NM sin referencia: INSUFFICIENT con el motivo del motor de
+   referencia (`reference_engine.comparison_group_gap`: "falta sexo en el
+   perfil", "grupo de varones con 3 atleta(s) evaluados (minimo 5 para
+   percentil, 8 para z)"). El PDF muestra el mismo motivo donde antes no
+   decia nada.
+4. Carga: nodo ACWR con el pedido de registro (< 70%), el valor con fecha o
+   la leyenda de formacion. La linea de cobertura va a Hoy cuando pide algo
+   (< 70% o cronica en formacion).
+5. `professional_summary`: alertas y lineas de carga con codigo
+   (`SummaryItem`); el texto del PDF no cambia. Recorrido elige que va a Hoy
+   por codigo.
+6. `tests/test_athlete_journey.py`: test de contrato con los frames de
+   produccion (saltos y perfiles por `save_dataset`/`read_full_dataset`):
+   z, ACWR y cobertura iguales al PDF, contra su texto real. `journey_component.py`
+   sin cambios.
+
 ## 2026-12-08 - Atleta > Recorrido (grafo por pasos)
 
 1. Pestana nueva "Recorrido" en Atleta (al final; las otras no cambian):

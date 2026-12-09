@@ -324,3 +324,60 @@ def format_z_with_interval(z: object, n: object) -> str:
         return f"{z_value:+.1f}"
     low, high = interval
     return f"{z_value:+.1f} ({low:.1f} a {high:.1f}), n={int(n)}"
+
+
+def comparison_group_gap(
+    frame: pd.DataFrame | None,
+    profile_df: pd.DataFrame | None,
+    athlete: str,
+    *,
+    metric: str = "CMJ_cm",
+) -> str:
+    """Por que un atleta queda sin referencia (sin radar ni tabla de z).
+
+    Lee la misma escalera que `ReferenceEngine.resolve`: sin perfil o sin sexo
+    no hay grupo; con sexo, el grupo mas amplio (Sexo) tiene menos de
+    MIN_COHORT_RANK_SIZE atletas con `metric` en la misma fuente. `frame` es el
+    historial preparado de todo el plantel (el del PDF profe).
+    """
+    name = str(athlete or "").strip()
+    profile_row: dict[str, object] | None = None
+    if isinstance(profile_df, pd.DataFrame) and not profile_df.empty and "Athlete" in profile_df.columns:
+        match = profile_df[profile_df["Athlete"].astype(str).str.strip() == name]
+        if not match.empty:
+            profile_row = match.iloc[-1].to_dict()
+    if profile_row is None:
+        return "el atleta no tiene perfil cargado (sexo, deporte y nivel)"
+    key = athlete_key(profile_row)
+    if key.sexo is Sexo.NO_ESPECIFICADO:
+        return "falta sexo en el perfil"
+    if frame is None or frame.empty or metric not in frame.columns or "Athlete" not in frame.columns:
+        return NO_GROUP_TEXT
+    own = frame[frame["Athlete"].astype(str).str.strip() == name]
+    own = own[pd.to_numeric(own[metric], errors="coerce").notna()]
+    if own.empty:
+        return f"sin {metric.split('_')[0]} en sus evaluaciones para ubicarlo en un grupo"
+    lookup = {
+        str(row.get("Athlete") or "").strip(): row.to_dict()
+        for _, row in profile_df.iterrows()
+        if str(row.get("Athlete") or "").strip()
+    }
+    engine = ReferenceEngine(frame, lookup)
+    last = own.sort_values("Date").iloc[-1] if "Date" in own.columns else own.iloc[-1]
+    source = normalize_source(last.get("Source")) if "Source" in own.columns else DEFAULT_SOURCE
+    era = engine.eras.loc[last.name] if last.name in engine.eras.index else ""
+    group = engine.reference(
+        metric,
+        pd.to_numeric(frame[metric], errors="coerce"),
+        level=LEVEL_SEX,
+        key=(key.sexo,),
+        era=str(era),
+        source=source,
+    )
+    if group.size >= MIN_COHORT_RANK_SIZE:
+        return "sus evaluaciones no tienen variables con referencia del grupo"
+    sexo_text = "varones" if key.sexo is Sexo.MASCULINO else "mujeres"
+    return (
+        f"grupo de {sexo_text} con {group.size} atleta(s) evaluados "
+        f"(mínimo {MIN_COHORT_RANK_SIZE} para percentil, {MIN_COHORT_SIZE} para z)"
+    )
