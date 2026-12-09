@@ -1659,7 +1659,13 @@ def _infer_exercise_category(exercise_name: str) -> str:
 # Copenhagen/aductores (Harøy et al. 2019, lesion de ingle) y Nordic
 # (isquiotibiales). Decision del entrenador (oct/2026). Para revertir un caso
 # basta con sacar su palabra clave de esta lista.
+# PR U (export real): los "chop" (Half Kneeling Chop, Band/Plate Chop) son
+# core y las plyo push up / side toss son lanzamientos de tren superior;
+# ninguno suma contactos de salto.
 EXERCISE_CATEGORY_OVERRIDES = (
+    ("chop", "core_stability"),
+    ("plyo push", "lanzamientos_mmss"),
+    ("side toss", "lanzamientos_mmss"),
     ("copenhagen", "mobility_prehab"),
     ("adductor squeeze", "mobility_prehab"),
     ("nordic", "mobility_prehab"),

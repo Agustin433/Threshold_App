@@ -39,17 +39,30 @@ class _Upload:
         return self._path.read_bytes()
 
 
+def contacts_table(prepared: pd.DataFrame) -> pd.DataFrame:
+    """Total de contactos (y lanzamientos MMSS) por clase en todo el export."""
+    weekly = pc.contacts_by_class(prepared)
+    if weekly.empty:
+        return pd.DataFrame(columns=["clase", "unidad", "total"])
+    table = weekly.groupby(["clase", "unidad"], as_index=False)["valor"].sum().rename(columns={"valor": "total"})
+    order = {label: i for i, label in enumerate(pc.CONTACT_STACK_ORDER + (pc.THROWS_MMSS_LABEL,))}
+    table["total"] = table["total"].round().astype(int)
+    return table.sort_values("clase", key=lambda s: s.map(order)).reset_index(drop=True)
+
+
 def build_report(raw: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     prepared = prepare_raw_workouts_df(raw, plyo_catalog=pd.DataFrame())
-    rows = prepared[prepared["stimulus_category"].isin(pc.PLYO_CATEGORIES + ("lanzamientos_mmss",))]
+    # Lanzamientos_mmss por categoria no suman contactos: no se listan.
+    rows = prepared[prepared["stimulus_category"].isin(pc.PLYO_CATEGORIES)]
     tags = rows.groupby("Exercise Name")["Tags"].agg(lambda s: "|".join(sorted({str(v) for v in s.dropna()})))
     series = rows.groupby("Exercise Name").size()
     catalog = pd.DataFrame([pc.prefill_entry(name, tags.get(name, "")) for name in series.index])
     catalog["Tags"] = catalog["Exercise Name"].map(tags)
     catalog["Series"] = catalog["Exercise Name"].map(series).astype(int)
     catalog["Estado"] = [
-        "sin_clasificar" if clase == pc.CLASS_UNCLASSIFIED else "a confirmar (por pierna)"
-        for clase in catalog["clase"]
+        "sin_clasificar" if clase == pc.CLASS_UNCLASSIFIED
+        else "a confirmar (por pierna)" if por_pierna is None else "a confirmar"
+        for clase, por_pierna in zip(catalog["clase"], catalog["por_pierna"])
     ]
     pending = catalog[catalog["a_confirmar"]].sort_values(["Estado", "Series"], ascending=[True, False])
     columns = ["Estado", "Exercise Name", "Tags", "Series", "clase", "contactos_por_rep", "por_pierna", "nota"]
@@ -63,7 +76,11 @@ def main() -> int:
     source = Path(sys.argv[1])
     raw = parse_raw_workouts(_Upload(source))
     pending, implausible = build_report(raw)
+    table = contacts_table(prepare_raw_workouts_df(raw, plyo_catalog=pd.DataFrame()))
     with pd.option_context("display.max_rows", None, "display.width", 200, "display.max_colwidth", 60):
+        print("Contactos por clase (pre-llenado):\n")
+        print(table.to_string(index=False))
+        print()
         print(f"Ejercicios a revisar: {len(pending)} ({int(pending['Series'].sum())} series)\n")
         print(pending.to_string(index=False))
         print(f"\nSeries con reps imposibles: {len(implausible)}\n")

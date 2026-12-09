@@ -18,7 +18,8 @@ categoria (lanzamientos_mmss): reps, nunca contactos de tren inferior.
 
 Persistencia: dataset_rows "plyo_catalog" (como quadrant_goals) + CSV local.
 Sin catalogo guardado se usa el pre-llenado (confirmado = False); con
-catalogo guardado, un ejercicio nuevo entra solo como sin_clasificar.
+catalogo guardado, un ejercicio nuevo se pre-llena con las mismas reglas y
+queda "a confirmar" (confirmado = False).
 """
 
 from __future__ import annotations
@@ -59,8 +60,18 @@ REPS_CAP_JUMP_DLO = 50
 REPS_CAP_DEFAULT = 100
 IMPLAUSIBLE_REPS_TEXT = "Serie con reps imposibles (revisar en TeamBuildr)"
 
-_EXTENSIVE_KEYWORDS = ("pogo", "mini hurdle", "scissors", "banded assisted")
-_INTENSIVE_KEYWORDS = ("drop", "depth", "high hurdle", "triple", "bound")
+# Palabras del nombre (PR U, ajuste con el export real). Mandan sobre el tag
+# Jump_Ballistic: en TeamBuildr "Depth Jump" (341 series) esta tageado
+# Jump_Ballistic y es un reactivo intensivo. "drop jump", no "drop": "Drop
+# Catch" es aterrizaje.
+_INTENSIVE_KEYWORDS = ("depth", "drop jump", "high hurdle", "bound", "triple", "reactive", "intensive")
+_EXTENSIVE_KEYWORDS = ("extensive", "pogo", "mini hurdle", "scissors", "banded assisted")
+_BALLISTIC_KEYWORDS = (
+    "cmj", "countermovement", "counter movement", "squat jump", "seated", "box jump", "broad jump", "abalakov",
+    "vertical jump",
+)
+_THROW_KEYWORDS = ("toss", "throw", "chest pass", "slam", "plyo push")
+_HOP_RE = re.compile(r"\bhops?\b")
 _UNDECIDED_SIDE_KEYWORDS = ("alternating", "skater", "split")
 _BALLISTIC_TAGS = ("jump_ballistic", "jump_loaded", "split_jump")
 _MULTIPLIER_RE = re.compile(r"(?:^|[\s(\-])x\s?(\d{1,2})\b", re.IGNORECASE)
@@ -76,24 +87,42 @@ def _tag_tokens(tags: object) -> set[str]:
     return {token.strip() for token in re.split(r"[|,;/]+", _norm(tags)) if token.strip()}
 
 
+def _has(name: str, keywords: tuple[str, ...]) -> bool:
+    return any(keyword in name for keyword in keywords)
+
+
+def _class_from_name_and_tags(name: str, tokens: set[str]) -> str:
+    """Clase por nombre y tag. Orden: MMSS > palabras de intensidad del nombre >
+    extensivo > balistico por nombre > hop > tag balistico > sin_clasificar."""
+    if _has(name, _THROW_KEYWORDS) or any(
+        token.endswith("mmss") and ("ballistic" in token or "balistic" in token or "plyo" in token) for token in tokens
+    ):
+        return CLASS_THROW
+    if "extensive" in name:
+        return CLASS_EXTENSIVE
+    if _has(name, _INTENSIVE_KEYWORDS):
+        return CLASS_INTENSIVE
+    if _has(name, _EXTENSIVE_KEYWORDS):
+        return CLASS_EXTENSIVE
+    if _has(name, _BALLISTIC_KEYWORDS):
+        return CLASS_BALLISTIC
+    if _HOP_RE.search(name):
+        return CLASS_UNCLASSIFIED
+    if tokens & set(_BALLISTIC_TAGS):
+        return CLASS_BALLISTIC
+    return CLASS_UNCLASSIFIED
+
+
 def prefill_entry(exercise_name: object, tags: object = "") -> dict[str, object]:
-    """Pre-llenado del catalogo para un ejercicio (confirmado = False)."""
+    """Pre-llenado del catalogo para un ejercicio.
+
+    confirmado = True solo en los casos que confirmo el entrenador (Hurdle
+    Jumps en rebote, Approach High Hurdle Jump, Skater por pierna, split
+    alternado no por pierna) cuando no queda nada por decidir.
+    """
     name = _norm(exercise_name)
     tokens = _tag_tokens(tags)
-    if any(token.endswith("mmss") and ("ballistic" in token or "balistic" in token or "plyo" in token) for token in tokens):
-        clase = CLASS_THROW
-    elif "extensive" in name:
-        clase = CLASS_EXTENSIVE
-    elif "intensive" in name or "reactive" in name:
-        clase = CLASS_INTENSIVE
-    elif tokens & set(_BALLISTIC_TAGS):
-        clase = CLASS_BALLISTIC
-    elif "jump_plyo" in tokens and any(keyword in name for keyword in _EXTENSIVE_KEYWORDS):
-        clase = CLASS_EXTENSIVE
-    elif "jump_plyo" in tokens and any(keyword in name for keyword in _INTENSIVE_KEYWORDS):
-        clase = CLASS_INTENSIVE
-    else:
-        clase = CLASS_UNCLASSIFIED
+    clase = _class_from_name_and_tags(name, tokens)
 
     contacts = 1
     match = _MULTIPLIER_RE.search(name)
@@ -103,30 +132,50 @@ def prefill_entry(exercise_name: object, tags: object = "") -> dict[str, object]
         contacts = 3
 
     single_leg = "1-leg" in name or "1 leg" in name or "single leg" in name or "single-leg" in name
-    undecided = any(keyword in name for keyword in _UNDECIDED_SIDE_KEYWORDS)
+    undecided = _has(name, _UNDECIDED_SIDE_KEYWORDS)
     por_pierna: bool | None = True if single_leg else (None if undecided else False)
+    confirmed = False
+
+    # Confirmado por el entrenador (oct/2026).
+    if re.fullmatch(r"hurdle jumps?", name):
+        clase, contacts, confirmed = CLASS_INTENSIVE, 1, True  # se hacen en rebote
+    elif "approach high hurdle" in name:
+        clase, confirmed = CLASS_BALLISTIC, True
+    if "skater" in name and clase != CLASS_THROW:
+        por_pierna = True  # TeamBuildr lo prescribe "each side"
+        if "continuous" in name and clase == CLASS_UNCLASSIFIED:
+            clase = CLASS_EXTENSIVE
+        confirmed = clase != CLASS_UNCLASSIFIED
+    elif "alternating" in name and "split" in name:
+        por_pierna = False  # cada rep es un cambio de pierna
+        confirmed = clase != CLASS_UNCLASSIFIED
+
     notes = []
     if por_pierna is None:
         notes.append("¿cuenta por pierna?")
     if clase == CLASS_UNCLASSIFIED:
         notes.append("sin clase")
+    if confirmed:
+        notes.append("confirmado por el entrenador")
     return {
         "Exercise Name": str(exercise_name).strip(),
         "clase": clase,
         "contactos_por_rep": contacts,
         "por_pierna": por_pierna,
-        "confirmado": False,
+        "confirmado": confirmed,
         "a_confirmar": por_pierna is None or clase == CLASS_UNCLASSIFIED,
         "nota": "; ".join(notes),
     }
 
 
-def new_exercise_entry(exercise_name: object) -> dict[str, object]:
-    """Ejercicio que aparece despues de guardar el catalogo: entra sin_clasificar."""
-    return {
-        "Exercise Name": str(exercise_name).strip(), "clase": CLASS_UNCLASSIFIED, "contactos_por_rep": 1,
-        "por_pierna": False, "confirmado": False, "a_confirmar": True, "nota": "ejercicio nuevo",
-    }
+def new_exercise_entry(exercise_name: object, tags: object = "") -> dict[str, object]:
+    """Ejercicio que aparece despues de guardar el catalogo: se pre-llena con
+    las mismas reglas y queda sin confirmar y "a confirmar"."""
+    entry = prefill_entry(exercise_name, tags)
+    entry["confirmado"] = False
+    entry["a_confirmar"] = True
+    entry["nota"] = "; ".join(part for part in ("ejercicio nuevo", entry.get("nota", "")) if part)
+    return entry
 
 
 def contacts_multiplier(entry: dict[str, object]) -> int:
@@ -147,6 +196,14 @@ def _as_bool(value: object) -> bool | None:
     if text in {"false", "0", "no"}:
         return False
     return None
+
+
+def _pending_mask(frame: pd.DataFrame) -> pd.Series:
+    """A confirmar: por pierna sin decidir, sin clase, o marcado a confirmar
+    (ejercicio nuevo) y todavia no confirmado."""
+    flagged = frame["a_confirmar"].map(lambda v: bool(_as_bool(v))) if "a_confirmar" in frame else False
+    confirmed = frame["confirmado"].map(lambda v: bool(_as_bool(v))) if "confirmado" in frame else False
+    return frame["por_pierna"].isna() | frame["clase"].eq(CLASS_UNCLASSIFIED) | (flagged & ~confirmed)
 
 
 # ── Persistencia ───────────────────────────────────────────────────────────
@@ -194,7 +251,7 @@ def save_catalog(
     frame["clase"] = frame["clase"].where(frame["clase"].isin(CLASSES), CLASS_UNCLASSIFIED)
     frame["por_pierna"] = frame["por_pierna"].map(_as_bool)
     frame["confirmado"] = frame["confirmado"].map(lambda v: bool(_as_bool(v)))
-    frame["a_confirmar"] = frame["por_pierna"].isna() | frame["clase"].eq(CLASS_UNCLASSIFIED)
+    frame["a_confirmar"] = _pending_mask(frame)
     frame["Saved_at"] = stamp
     frame = frame.dropna(subset=["Exercise Name"]).drop_duplicates(subset=["Exercise Name"], keep="last")
     path = _path(store_dir)
@@ -234,7 +291,7 @@ def effective_catalog(
     """Catalogo para los ejercicios presentes (Exercise Name + Tags).
 
     Sin catalogo guardado: pre-llenado. Con catalogo guardado: lo guardado, y
-    los ejercicios que no estan entran como sin_clasificar.
+    los ejercicios que no estan se pre-llenan y quedan "a confirmar".
     """
     if saved is None:
         try:
@@ -257,12 +314,12 @@ def effective_catalog(
             row["confirmado"] = bool(_as_bool(row.get("confirmado")))
             rows.append(row)
         elif has_saved:
-            rows.append(new_exercise_entry(name))
+            rows.append(new_exercise_entry(name, tags))
         else:
             rows.append(prefill_entry(name, tags))
     frame = pd.DataFrame(rows, columns=CATALOG_COLUMNS)
     if not frame.empty:
-        frame["a_confirmar"] = frame["por_pierna"].isna() | frame["clase"].eq(CLASS_UNCLASSIFIED)
+        frame["a_confirmar"] = _pending_mask(frame)
     return frame
 
 
@@ -333,7 +390,7 @@ def contacts_by_class(prepared: pd.DataFrame, athlete: str | None = None) -> pd.
     from modules.data_loader import raw_session_date_column
 
     dates = pd.to_datetime(data[raw_session_date_column(data) or "Date"], errors="coerce").dt.normalize()
-    data["week_start"] = dates - pd.to_timedelta(dates.dt.weekday, unit="D")
+    data["week_start"] = dates - pd.to_timedelta(dates.dt.dayofweek, unit="D")
     data["clase"] = [stack_label(c, p) for c, p in zip(data["stimulus_category"], data.get("plyo_class", pd.Series(pd.NA, index=data.index)))]
     data = data.dropna(subset=["clase", "week_start"])
     contacts = data.get("Contacts", pd.Series(np.nan, index=data.index))
@@ -349,7 +406,7 @@ def series_per_exercise(prepared: pd.DataFrame) -> pd.Series:
     """Series por ejercicio (contador de la tabla del catalogo)."""
     if prepared is None or prepared.empty or "Exercise Name" not in prepared.columns:
         return pd.Series(dtype=int)
-    rows = prepared[prepared["stimulus_category"].isin(PLYO_CATEGORIES + ("lanzamientos_mmss",))]
+    rows = prepared[prepared["stimulus_category"].isin(PLYO_CATEGORIES)]
     return rows.groupby(rows["Exercise Name"].map(catalog_row_key)).size()
 
 

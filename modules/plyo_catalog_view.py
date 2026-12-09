@@ -22,7 +22,8 @@ def _prepared_raw() -> pd.DataFrame | None:
 
 def _catalog_frame(prepared: pd.DataFrame) -> pd.DataFrame:
     """Catalogo de los ejercicios pliometricos y de lanzamiento del historial, con su contador de series."""
-    rows = prepared[prepared["stimulus_category"].isin(pc.PLYO_CATEGORIES + ("lanzamientos_mmss",))]
+    # Los lanzamientos_mmss por categoria no suman contactos: no se listan.
+    rows = prepared[prepared["stimulus_category"].isin(pc.PLYO_CATEGORIES)]
     exercises = rows[["Exercise Name"] + (["Tags"] if "Tags" in rows.columns else [])].dropna(subset=["Exercise Name"])
     catalog = pc.effective_catalog(exercises)
     series = pc.series_per_exercise(prepared)
@@ -46,7 +47,7 @@ def render_plyo_catalog() -> None:
         return
     catalog = _catalog_frame(prepared)
     if catalog.empty:
-        st.info("No hay ejercicios de salto o lanzamiento en el historial.")
+        st.info("No hay ejercicios de salto en el historial.")
         return
     saved = pc.load_saved_catalog(remote=False)
     if saved.empty:
