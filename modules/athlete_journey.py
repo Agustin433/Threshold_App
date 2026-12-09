@@ -1,14 +1,20 @@
 """Recorrido del atleta (Atleta > Recorrido): datos puros, sin Streamlit.
 
 Seis pasos en orden fijo (perfil, bienestar, evaluacion, perfil
-neuromuscular, carga, hoy) para el grafo por pasos. No hay calculo propio:
-cada paso sale de las funciones del resumen profe y del analisis de saltos
-(`wellness_summary`, `weekly_load_summary`, `compute_evaluation_changes`,
-`build_jump_flag_rows`...), asi el recorrido no puede contradecir al resto de
-la app.
+neuromuscular, carga, hoy) para el grafo por pasos. No hay calculo propio ni
+ruta de datos propia: todo sale de `report_generator.professional_summary_readings`,
+la misma funcion que arma las paginas 1 y 2 del PDF profe, sobre el mismo
+`state` que usa Atleta > Resumen ("Lo que lograste"). Asi el recorrido no
+puede contradecir al PDF:
+
+- historial de saltos preparado con `profile_df` (cohorte de referencia);
+- Perfil NM = la tabla de z / percentiles del PDF (perfil compuesto);
+- carga con la cobertura de sRPE de PR S y el mismo ACWR (gate, fecha y
+  leyenda de cronica en formacion).
 
 Regla de la app: sin dato, el paso queda INSUFFICIENT con el motivo escrito y
-sus nodos sin valor. Nunca un numero de relleno.
+sus nodos sin valor. Nunca un numero de relleno ni una frase generica con
+estado ok. Lo que va a "Hoy" se elige por codigo de alerta, no leyendo texto.
 """
 
 from __future__ import annotations
@@ -18,12 +24,7 @@ from collections.abc import Mapping
 import pandas as pd
 
 from modules import professional_summary as psum
-from modules.jump_analysis import (
-    build_jump_feedback_lines,
-    build_jump_flag_rows,
-    build_profile_radar_row,
-    compute_evaluation_changes,
-)
+from modules.rpe_coverage import REGISTER_RPE_BASE
 
 STATUS_OK = "ok"
 STATUS_INSUFFICIENT = "insufficient"
@@ -46,7 +47,12 @@ WELLNESS_BAND_TEXT = {
     "above": "por encima de su banda",
 }
 MAX_CHANGE_LINES = 4
-MAX_PROFILE_FLAGS = 3
+# Ejes del perfil que entran como nodos del grafo (el texto los lista todos).
+MAX_PROFILE_AXES = 4
+
+# Lineas de carga que van a "Hoy" (por codigo). La de cobertura solo cuando
+# pide algo: < 70% (registrar RPE) o cronica en formacion.
+TODAY_LOAD_CODES = frozenset({psum.LOAD_NO_SRPE, psum.LOAD_WEEKS_WITHOUT_RPE, psum.LOAD_ACWR_NO_DATA})
 
 
 def _number(value: object) -> float | None:
@@ -97,12 +103,14 @@ def _profile_step(profile_row: Mapping[str, object] | pd.Series | None) -> dict[
     return _step("perfil", "Atleta", "01 / ATLETA", "Quién es y qué busca.", status, lines, nodes)
 
 
-def _wellness_step(wellness_df: pd.DataFrame | None, athlete: str, today: pd.Timestamp) -> tuple[dict, list[str]]:
+def _wellness_step(readings: Mapping[str, object]) -> tuple[dict, list[str]]:
     labels = ["Promedio", "Banda", "Registros"]
     title = "Cómo viene aguantando."
-    reading = psum.wellness_summary(wellness_df, athlete, today=today)
+    reading = readings.get("wellness")
     if reading is None:
-        line = "Sin banda personal: " + psum.no_wellness_line(wellness_df, athlete, today=today)
+        line = "Sin banda personal: " + psum.no_wellness_line(
+            readings.get("wellness_history"), str(readings["athlete"]), today=readings["today"]
+        )
         return _step("bienestar", "Bienestar", "02 / BIENESTAR", title, STATUS_INSUFFICIENT, [line],
                      _empty_nodes(labels)), ["Sin registros de bienestar suficientes."]
     signal = str(reading.get("signal") or "unknown")
@@ -117,111 +125,115 @@ def _wellness_step(wellness_df: pd.DataFrame | None, athlete: str, today: pd.Tim
                  nodes), alerts
 
 
-def _change_lines(delta_df: pd.DataFrame | None) -> list[str]:
-    lines = []
-    for row in psum.summary_change_rows(delta_df)[:MAX_CHANGE_LINES]:
-        lines.append(f"{row['Variable']}: {row['Anterior']} → {row['Actual']} ({row['Lectura']}).")
-    return lines
-
-
-def _evaluation_step(history: pd.DataFrame | None, today: pd.Timestamp) -> tuple[dict, list[str], pd.DataFrame | None]:
+def _evaluation_step(readings: Mapping[str, object]) -> tuple[dict, list[str]]:
     labels = [label for _, label, _, _ in EVALUATION_NODES]
     title = "Lo que midió la plataforma."
-    latest = psum.latest_evaluation(history)
+    latest = readings.get("latest")
     if latest is None:
         return _step("evaluacion", "Evaluación", "03 / EVALUACIÓN", title, STATUS_INSUFFICIENT,
-                     ["Sin evaluaciones cargadas para este atleta."], _empty_nodes(labels)), \
-            ["Sin evaluación: no hay perfil ni cambios para leer."], None
+                     ["Sin evaluaciones de plataforma cargadas para este atleta."], _empty_nodes(labels)), \
+            ["Sin evaluación: no hay perfil ni cambios para leer."]
     row = latest["row"]
     nodes = []
     for column, label, unit, decimals in EVALUATION_NODES:
         value = _number(row.get(column))
         nodes.append({"label": label, "value": None if value is None else f"{value:.{decimals}f} {unit}".strip()})
-    delta_df = compute_evaluation_changes(history)
     lines = [f"Última evaluación: {latest['date']:%d/%m/%Y} ({latest['era_label']})."]
-    lines += _change_lines(delta_df)
-    alerts = psum.data_quality_alerts(history, delta_df, today=today)
-    banner = psum.cross_era_banner(delta_df)
-    if banner:
-        alerts.append(banner)
-    return _step("evaluacion", "Evaluación", "03 / EVALUACIÓN", title, STATUS_OK, lines, nodes), alerts, delta_df
+    for change in list(readings.get("change_rows") or [])[:MAX_CHANGE_LINES]:
+        lines.append(f"{change['Variable']}: {change['Anterior']} → {change['Actual']} ({change['Lectura']}).")
+    alerts = [item.text for item in readings.get("alert_items") or []]
+    cross_era = readings.get("cross_era_item")
+    if cross_era is not None:
+        alerts.append(cross_era.text)
+    return _step("evaluacion", "Evaluación", "03 / EVALUACIÓN", title, STATUS_OK, lines, nodes), alerts
 
 
-def _neuromuscular_step(history: pd.DataFrame | None) -> dict[str, object]:
+def _neuromuscular_step(readings: Mapping[str, object]) -> tuple[dict, list[str]]:
+    """La tabla de z (o percentiles) de la pagina 1 del PDF, como nodos.
+
+    Sin referencia (sin sexo en el perfil, grupo chico): INSUFFICIENT con el
+    motivo que da el motor de referencia. Nunca la lectura generica de
+    `build_jump_feedback_lines` sobre una fila sin z.
+    """
     title = "Qué dice el perfil."
-    if history is None or history.empty:
+    profile_row = readings.get("profile_row")
+    if profile_row is None:
         return _step("perfil_nm", "Perfil NM", "04 / PERFIL NM", title, STATUS_INSUFFICIENT,
-                     ["Sin evaluación: no hay perfil neuromuscular."], _empty_nodes(["Perfil"]))
-    last = history.sort_values("Date").iloc[-1]
-    radar_row = build_profile_radar_row(history)
-    reading_row = radar_row if radar_row is not None else last
-    profile_label = _text(last.get("EUR_Profile")) or _text(last.get("NM_Profile"))
-    nodes: list[dict[str, object]] = [{"label": "Perfil", "value": profile_label}]
-    for flag in build_jump_flag_rows(reading_row)[:MAX_PROFILE_FLAGS]:
-        text = str(flag.get("text") or "")
-        head, _, tail = text.partition(":")
-        nodes.append({"label": head.strip(), "value": tail.strip() or None})
-    lines = build_jump_feedback_lines(reading_row)
-    if profile_label is None and not lines:
+                     ["Sin evaluación: no hay perfil neuromuscular."], _empty_nodes(["Perfil"])), []
+    z_rows = list(readings.get("profile_z_rows") or [])
+    if not z_rows:
+        gap = str(readings.get("profile_gap") or "todavía no hay grupo de comparación")
+        reason = f"Sin cohorte de referencia: {gap}."
         return _step("perfil_nm", "Perfil NM", "04 / PERFIL NM", title, STATUS_INSUFFICIENT,
-                     ["Sin datos suficientes para clasificar el perfil."], nodes)
-    return _step("perfil_nm", "Perfil NM", "04 / PERFIL NM", title, STATUS_OK, lines, nodes)
+                     [reason, "Sin z ni percentiles no hay lectura de perfil: no se muestra una frase por defecto."],
+                     _empty_nodes(["Perfil"])), [reason]
+    composite = readings.get("composite_profile") or {}
+    nodes: list[dict[str, object]] = [{"label": "Perfil", "value": _text(composite.get("profile_label"))}]
+    for row in z_rows[:MAX_PROFILE_AXES]:
+        nodes.append({"label": str(row["Variable"]), "value": str(row["Comparación"])})
+    lines = [_text(composite.get("summary_line"))]
+    lines += [f"{row['Variable']}: {row['Valor']} · {row['Comparación']}." for row in z_rows]
+    lines.append(_text(readings.get("profile_caption")))
+    return _step("perfil_nm", "Perfil NM", "04 / PERFIL NM", title, STATUS_OK, [line for line in lines if line],
+                 nodes), []
 
 
-def _load_step(rpe_df: pd.DataFrame | None, raw_df: pd.DataFrame | None, acwr_df: pd.DataFrame | None,
-               athlete: str, today: pd.Timestamp) -> tuple[dict, list[str]]:
+def _acwr_node_value(readings: Mapping[str, object]) -> str | None:
+    """ACWR del PDF: gate con su motivo, valor con fecha y leyenda, o sin dato."""
+    acwr = readings.get("acwr") or {}
+    coverage = readings.get("coverage")
+    if acwr.get("gated"):
+        return _text(acwr.get("reason"))
+    if coverage is not None and coverage.pct is not None and not coverage.meets:
+        # Con < 70% en 28 dias el numero describe el registro, no la carga.
+        return _text(coverage.register_text) or REGISTER_RPE_BASE
+    return _text(acwr.get("value_text"))
+
+
+def _load_step(readings: Mapping[str, object]) -> tuple[dict, list[str]]:
     labels = ["sRPE", "Sesiones", "ACWR"]
     title = "Cuánto entrenó."
     eyebrow = f"05 / CARGA · {psum.SUMMARY_LOAD_WEEKS} SEMANAS"
-    weekly = psum.weekly_load_summary(rpe_df, raw_df, acwr_df, athlete, today=today)
+    weekly = readings["weekly"]
     srpe = pd.to_numeric(weekly["srpe"], errors="coerce")
     sessions = int(pd.to_numeric(weekly["sessions"], errors="coerce").fillna(0).sum())
-    acwr = pd.to_numeric(weekly["acwr"], errors="coerce").dropna()
+    items = list(readings.get("load_items") or [])
+    coverage = readings.get("coverage")
+    acwr_coverage = readings.get("acwr_coverage")
+    today_lines = [item.text for item in items if item.code in TODAY_LOAD_CODES]
+    coverage_item = next((item for item in items if item.code == psum.LOAD_RPE_COVERAGE), None)
+    coverage_actionable = coverage is not None and coverage.pct is not None and (
+        not coverage.meets or (acwr_coverage is not None and acwr_coverage.forming)
+    )
+    if coverage_item is not None and coverage_actionable:
+        today_lines.insert(0, coverage_item.text)
     if srpe.isna().all() and sessions == 0:
         return _step("carga", "Carga", eyebrow, title, STATUS_INSUFFICIENT,
                      [f"Sin sRPE ni sesiones registradas en las últimas {psum.SUMMARY_LOAD_WEEKS} semanas."],
                      _empty_nodes(labels)), ["Sin carga registrada."]
-    lines = psum.weekly_load_lines(weekly, rpe_df, athlete)
     nodes = [
         {"label": "sRPE", "value": None if srpe.isna().all() else f"{srpe.sum(skipna=True):.0f} UA"},
         {"label": "Sesiones", "value": str(sessions)},
-        {"label": "ACWR", "value": None if acwr.empty else f"{acwr.iloc[-1]:.2f} (contexto)"},
+        {"label": "ACWR", "value": _acwr_node_value(readings)},
     ]
-    alerts = [line for line in lines if line.startswith(("Sin ", "Semanas con"))]
-    return _step("carga", "Carga", eyebrow, title, STATUS_OK, lines, nodes), alerts
+    return _step("carga", "Carga", eyebrow, title, STATUS_OK, [item.text for item in items], nodes), today_lines
 
 
-def build_athlete_journey(
-    athlete: str,
-    *,
-    today: object,
-    profile_row: Mapping[str, object] | pd.Series | None = None,
-    jump_history: pd.DataFrame | None = None,
-    wellness_df: pd.DataFrame | None = None,
-    rpe_df: pd.DataFrame | None = None,
-    raw_df: pd.DataFrame | None = None,
-    acwr_df: pd.DataFrame | None = None,
-) -> dict[str, object]:
-    """Payload JSON del recorrido: `{"athlete", "steps": [6 pasos]}`.
+def build_athlete_journey(readings: Mapping[str, object]) -> dict[str, object]:
+    """Payload JSON del recorrido: `{"athlete", "today", "steps": [6 pasos]}`.
 
-    `jump_history` es el historial preparado del atleta (el mismo frame que
-    usa Atleta > Resumen). Cada paso: id, label, eyebrow, title, status
-    (ok | insufficient), lines (texto) y nodes (label + value o None).
+    `readings` es `report_generator.professional_summary_readings(state,
+    athlete)`. Cada paso: id, label, eyebrow, title, status (ok |
+    insufficient), lines (texto) y nodes (label + value o None).
     """
-    today_ts = pd.Timestamp(today).normalize()
-    history = jump_history
-    if history is not None and not history.empty and "Athlete" in history.columns:
-        history = history[history["Athlete"] == athlete]
-    if history is not None and history.empty:
-        history = None
+    today_ts = pd.Timestamp(readings["today"]).normalize()
+    profile = _profile_step(readings.get("athlete_profile"))
+    wellness, wellness_alerts = _wellness_step(readings)
+    evaluation, evaluation_alerts = _evaluation_step(readings)
+    neuromuscular, neuromuscular_alerts = _neuromuscular_step(readings)
+    load, load_alerts = _load_step(readings)
 
-    profile = _profile_step(profile_row)
-    wellness, wellness_alerts = _wellness_step(wellness_df, athlete, today_ts)
-    evaluation, evaluation_alerts, _ = _evaluation_step(history, today_ts)
-    neuromuscular = _neuromuscular_step(history)
-    load, load_alerts = _load_step(rpe_df, raw_df, acwr_df, athlete, today_ts)
-
-    today_lines = evaluation_alerts + wellness_alerts + load_alerts
+    today_lines = evaluation_alerts + neuromuscular_alerts + wellness_alerts + load_alerts
     if profile["status"] == STATUS_INSUFFICIENT:
         today_lines.append("Sin perfil completo: la comparación con su cohorte queda limitada.")
     if not today_lines:
@@ -229,7 +241,19 @@ def build_athlete_journey(
     today_step = _step("hoy", "Hoy", "06 / HOY", "Qué mirar hoy.", STATUS_OK, today_lines, [])
 
     return {
-        "athlete": str(athlete),
+        "athlete": str(readings["athlete"]),
         "today": f"{today_ts:%d/%m/%Y}",
         "steps": [profile, wellness, evaluation, neuromuscular, load, today_step],
     }
+
+
+def build_athlete_journey_from_state(
+    state: dict[str, object],
+    athlete: str,
+    *,
+    today: object | None = None,
+) -> dict[str, object]:
+    """Recorrido desde el snapshot de la app: las mismas lecturas que el PDF profe."""
+    from modules.report_generator import professional_summary_readings
+
+    return build_athlete_journey(professional_summary_readings(state, athlete, today=today))

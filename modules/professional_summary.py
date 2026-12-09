@@ -13,6 +13,8 @@ resumen no puede contradecir al anexo.
 
 from __future__ import annotations
 
+from typing import NamedTuple
+
 import pandas as pd
 
 from modules import athlete_report as ar
@@ -49,6 +51,30 @@ NO_COMPARABLE_ERA_TEXT = "no comparable (cruza era)"
 NO_CHANGE_TEXT = "dentro del umbral"
 UNUSUAL_TEXT = " · verificar"
 CROSS_ERA_TEXT = " · ⚠ cruza era"
+
+
+class SummaryItem(NamedTuple):
+    """Una linea del resumen con su codigo: el PDF muestra `text`; Atleta >
+    Recorrido decide que va a "Hoy" por `code`, nunca leyendo el texto."""
+
+    code: str
+    text: str
+
+
+# Codigos de `data_quality_alert_items`.
+ALERT_IMTP_OLD_PROTOCOL = "imtp_old_protocol"
+ALERT_IMTP_INVALID = "imtp_invalid"
+ALERT_IMPULSE_DISCARDED = "impulse_discarded"
+ALERT_NO_IMPULSE_COMPARISON = "no_impulse_comparison"
+ALERT_STALE_EVALUATION = "stale_evaluation"
+ALERT_CROSS_ERA = "cross_era"
+
+# Codigos de `weekly_load_line_items`.
+LOAD_RPE_COVERAGE = "rpe_coverage"
+LOAD_SESSIONS = "sessions_completed"
+LOAD_NO_SRPE = "no_srpe"
+LOAD_WEEKS_WITHOUT_RPE = "weeks_without_rpe"
+LOAD_ACWR_NO_DATA = "acwr_no_data"
 
 
 def _number(value: object) -> float | None:
@@ -146,20 +172,20 @@ def latest_evaluation(history: pd.DataFrame | None) -> dict[str, object] | None:
     }
 
 
-def data_quality_alerts(
+def data_quality_alert_items(
     history: pd.DataFrame | None,
     delta_df: pd.DataFrame | None,
     *,
     today: object,
-) -> list[str]:
-    """Alertas de calidad del dato. Lista vacia si no hay ninguna (no se muestra la linea).
+) -> list[SummaryItem]:
+    """Alertas de calidad del dato con su codigo. Lista vacia si no hay ninguna.
 
     - IMTP con protocolo anterior (era distinta de la vigente).
     - Altura por impulso descartada (en la ultima toma o en la anterior que se compara).
     - Toma invalida (IMTP con curva sin subida).
     - Evaluacion de mas de 12 semanas.
     """
-    alerts: list[str] = []
+    alerts: list[SummaryItem] = []
     latest = latest_evaluation(history)
     if latest is None:
         return alerts
@@ -172,33 +198,53 @@ def data_quality_alerts(
             last_imtp = imtp_rows.iloc[-1]
             device = str(last_imtp.get("Device") or "").strip()
             if device and device != CURRENT_ERA:
-                alerts.append(
+                alerts.append(SummaryItem(
+                    ALERT_IMTP_OLD_PROTOCOL,
                     f"IMTP con protocolo anterior ({era_label(device)}, {_fmt_date(last_imtp['_date'])}): "
-                    f"se compara con {era_label(CURRENT_ERA)} con aviso; suele dar ~30% menos."
-                )
+                    f"se compara con {era_label(CURRENT_ERA)} con aviso; suele dar ~30% menos.",
+                ))
             if str(last_imtp.get(IMTP_QUALITY_FLAG_COLUMN) or "") == IMTP_NO_RISE_FLAG:
-                alerts.append(
+                alerts.append(SummaryItem(
+                    ALERT_IMTP_INVALID,
                     f"Toma IMTP inválida para RFD y fuerza a 50–250 ms ({_fmt_date(last_imtp['_date'])}): "
-                    "curva sin subida tras el inicio. El pico se informa."
-                )
+                    "curva sin subida tras el inicio. El pico se informa.",
+                ))
     flagged = jump_height_flagged_tests(row)
     if flagged:
-        alerts.append(
+        alerts.append(SummaryItem(
+            ALERT_IMPULSE_DISCARDED,
             f"Altura por impulso descartada en {', '.join(flagged)} ({_fmt_date(latest['date'])}): "
-            "se compara por tiempo de vuelo."
-        )
+            "se compara por tiempo de vuelo.",
+        ))
     if delta_df is not None and not delta_df.empty and "Signal" in delta_df.columns:
         blocked = delta_df[delta_df["Signal"] == NO_IMPULSE_COMPARISON_SIGNAL]
         blocked_labels = [str(label) for label in blocked.get("Label", pd.Series(dtype=object)).tolist() if str(label)]
         if blocked_labels and not flagged:
-            alerts.append(
+            alerts.append(SummaryItem(
+                ALERT_NO_IMPULSE_COMPARISON,
                 f"Sin comparación por impulso en {', '.join(blocked_labels)}: la toma anterior tiene la altura "
-                "por impulso descartada (ver la serie por tiempo de vuelo)."
-            )
+                "por impulso descartada (ver la serie por tiempo de vuelo).",
+            ))
     age_days = (pd.Timestamp(today).normalize() - latest["date"]).days
     if age_days > STALE_EVALUATION_WEEKS * 7:
-        alerts.append(f"Última evaluación de hace {age_days // 7} semanas (más de {STALE_EVALUATION_WEEKS}).")
+        alerts.append(SummaryItem(ALERT_STALE_EVALUATION, f"Última evaluación de hace {age_days // 7} semanas (más de {STALE_EVALUATION_WEEKS})."))
     return alerts
+
+
+def data_quality_alerts(
+    history: pd.DataFrame | None,
+    delta_df: pd.DataFrame | None,
+    *,
+    today: object,
+) -> list[str]:
+    """Texto de `data_quality_alert_items` (lo que muestra el PDF). Lista vacia si no hay ninguna.
+
+    - IMTP con protocolo anterior (era distinta de la vigente).
+    - Altura por impulso descartada (en la ultima toma o en la anterior que se compara).
+    - Toma invalida (IMTP con curva sin subida).
+    - Evaluacion de mas de 12 semanas.
+    """
+    return [item.text for item in data_quality_alert_items(history, delta_df, today=today)]
 
 
 def _week_start(value: pd.Timestamp) -> pd.Timestamp:
@@ -290,22 +336,22 @@ def _last_record_date(frame: pd.DataFrame | None, athlete: str) -> pd.Timestamp 
     return None if rows.empty else pd.Timestamp(rows["Date"].max())
 
 
-def weekly_load_lines(
+def weekly_load_line_items(
     weekly: pd.DataFrame,
     rpe_df: pd.DataFrame | None,
     athlete: str,
     *,
     coverage=None,
     acwr_coverage=None,
-) -> list[str]:
-    """Lo que el grafico no dice solo: cobertura de RPE, semanas sin RPE, ACWR sin dato.
+) -> list[SummaryItem]:
+    """Con codigo: lo que el grafico no dice solo: cobertura de RPE, semanas sin RPE, ACWR sin dato.
 
     `coverage` (modules.rpe_coverage.RpeCoverage, 28 dias a la fecha del
     resumen): con < 70% el ACWR, la monotonia y el strain no se muestran y se
     dice cuantas sesiones faltan registrar (PR S). `acwr_coverage`: la del
     ultimo dia entrenado, para la leyenda de cronica en formacion.
     """
-    lines: list[str] = []
+    lines: list[SummaryItem] = []
     if weekly is None or weekly.empty:
         return lines
     if coverage is not None and coverage.pct is not None:
@@ -320,23 +366,38 @@ def weekly_load_lines(
             )
         elif acwr_coverage is not None and acwr_coverage.forming:
             coverage_line += f" ACWR con {acwr_coverage.formation_text}."
-        lines.append(coverage_line)
+        lines.append(SummaryItem(LOAD_RPE_COVERAGE, coverage_line))
     srpe = pd.to_numeric(weekly["srpe"], errors="coerce")
     sessions = pd.to_numeric(weekly["sessions"], errors="coerce").fillna(0).astype(int)
     total = int(sessions.sum())
-    lines.append(f"Sesiones completadas (registro de TeamBuildr): {total} en {len(weekly)} semanas.")
+    lines.append(SummaryItem(LOAD_SESSIONS, f"Sesiones completadas (registro de TeamBuildr): {total} en {len(weekly)} semanas."))
     if srpe.isna().all():
         last = _last_record_date(rpe_df, athlete)
         tail = f" (último registro: {last:%d/%m/%Y})" if last is not None else ""
-        lines.append(f"Sin sRPE en las últimas {len(weekly)} semanas{tail}: la carga interna no se puede leer.")
+        lines.append(SummaryItem(LOAD_NO_SRPE, f"Sin sRPE en las últimas {len(weekly)} semanas{tail}: la carga interna no se puede leer."))
     else:
         missing = [f"{pd.Timestamp(w):%d/%m}" for w, s, n in zip(weekly["week_start"], srpe, sessions) if pd.isna(s) and n > 0]
         if missing:
-            lines.append(f"Semanas con sesiones completadas y sin RPE: {', '.join(missing)} (la barra no refleja esa carga).")
+            lines.append(SummaryItem(LOAD_WEEKS_WITHOUT_RPE, f"Semanas con sesiones completadas y sin RPE: {', '.join(missing)} (la barra no refleja esa carga)."))
         low_coverage = coverage is not None and coverage.pct is not None and not coverage.meets
         if pd.to_numeric(weekly["acwr"], errors="coerce").isna().all() and not low_coverage:
-            lines.append("ACWR sin dato en la ventana: registro de sRPE incompleto.")
+            lines.append(SummaryItem(LOAD_ACWR_NO_DATA, "ACWR sin dato en la ventana: registro de sRPE incompleto."))
     return lines
+
+
+def weekly_load_lines(
+    weekly: pd.DataFrame,
+    rpe_df: pd.DataFrame | None,
+    athlete: str,
+    *,
+    coverage=None,
+    acwr_coverage=None,
+) -> list[str]:
+    """Texto de `weekly_load_line_items` (lo que muestra el PDF)."""
+    return [
+        item.text
+        for item in weekly_load_line_items(weekly, rpe_df, athlete, coverage=coverage, acwr_coverage=acwr_coverage)
+    ]
 
 
 def wellness_lines(wellness: dict[str, object]) -> list[str]:
@@ -366,3 +427,8 @@ def cross_era_banner(delta_df: pd.DataFrame | None) -> str | None:
     imtp_rows = rows[rows["Variable"].astype(str).str.startswith("IMTP")]
     note = str((imtp_rows if not imtp_rows.empty else rows)["Comparison_note"].iloc[0])
     return f"⚠ {labels}: {note}."
+
+
+def cross_era_item(delta_df: pd.DataFrame | None) -> SummaryItem | None:
+    banner = cross_era_banner(delta_df)
+    return None if banner is None else SummaryItem(ALERT_CROSS_ERA, banner)
