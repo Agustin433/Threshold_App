@@ -367,10 +367,10 @@ class SameCoverageEverywhereTest(unittest.TestCase):
 
         with frozen_app_now(TODAY + pd.Timedelta(hours=12)):
             low = dict(rg._build_professional_load_tolerance_payload(self.state, "Cincuenta Media", {})["rows"])
+            high = dict(rg._build_professional_load_tolerance_payload(self.state, "Cien Total", {})["rows"])
         n, date = _oracle(SESSIONS, ATHLETES["Cincuenta Media"], TODAY)
         self.assertIn(f"Registrá tu RPE en cada sesión: con {n} seguidas ves tu carga (~{date:%d/%m})", low["ACWR EWMA"])
         self.assertEqual(low["RPE registrado (28 d)"].split(" de ")[0], "50%")
-        high = dict(rg._build_professional_load_tolerance_payload(self.state, "Cien Total", {})["rows"])
         # Ultima sesion el viernes 20/11, PDF del domingo 22/11: el valor lleva su fecha.
         self.assertRegex(high["ACWR EWMA"], r"^ACWR al 20/11: \d\.\d\d$")
 

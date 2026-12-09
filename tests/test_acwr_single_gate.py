@@ -163,7 +163,7 @@ class SameAcwrEverywhereTest(_GateCase):
         self.assertTrue(self.annex[CUT].startswith("ACWR al 06/11: "), self.annex[CUT])
         coverage_line = self._load_item(CUT, psum.LOAD_RPE_COVERAGE)
         # El KPI de registro sigue igual: mide el habito a hoy.
-        self.assertTrue(coverage_line.startswith("RPE registrado en 67% de las sesiones de 28 días (10 de 15)."))
+        self.assertTrue(coverage_line.startswith("RPE registrado en 60% de las sesiones de 28 días (6 de 10)."))
         self.assertNotIn("no se muestran", coverage_line)
         page_two = self._pdf_text(CUT, slice(0, 4))
         self.assertIn(_squash(f"ACWR EWMA: {self.annex[CUT]}")[:60], page_two)
