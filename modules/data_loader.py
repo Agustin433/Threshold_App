@@ -71,11 +71,13 @@ TAG_CATEGORY_MAP = {
     "DLO": "olympic_derivatives",
     "Jump_Ballistic": "plyo_jump",
     "Jump_Plyo": "plyo_jump",
-    "Balistic MMSS": "plyo_jump",
+    # PR U: los tags MMSS son lanzamientos de miembro superior, nunca
+    # contactos de tren inferior.
+    "Balistic MMSS": "lanzamientos_mmss",
     # Tags reales del export de TeamBuildr (oct/2026) que no estaban
     # mapeados; "Ballistic MMSS" es la grafia real ("Balistic" queda por
     # compatibilidad con historial viejo).
-    "Ballistic MMSS": "plyo_jump",
+    "Ballistic MMSS": "lanzamientos_mmss",
     "Core_Plank": "core_stability",
     "Core_Dead_Bug": "core_stability",
     "Core_V_Ups": "core_stability",
@@ -84,7 +86,7 @@ TAG_CATEGORY_MAP = {
     "Mobility MMSS": "mobility_prehab",
     "Tejidos": "mobility_prehab",
     "Breathing": "mobility_prehab",
-    "Plyo MMSS": "plyo_jump",
+    "Plyo MMSS": "lanzamientos_mmss",
     "Split_Jump": "plyo_jump",
     "Catch_Landing": "landing_mechanics",
     "Iso_Overcoming": "iso",
@@ -161,9 +163,12 @@ EXERCISE_KEYWORDS = {
         "split squat jump",
         "hop",
         "bound",
+    ],
+    "lanzamientos_mmss": [
         "throw",
         "chest pass",
         "slam",
+        "toss",
     ],
     "core_stability": [
         "deadbug",
@@ -249,6 +254,7 @@ KEYWORD_PRIORITY_ORDER = [
     "sprint_cod",
     "iso",
     "landing_mechanics",
+    "lanzamientos_mmss",
     "plyo_jump",
     "core_stability",
     "mobility_prehab",
@@ -260,6 +266,7 @@ CATEGORY_SPECIFICITY_ORDER = {
     "olympic_derivatives": 1,
     "sprint_cod": 2,
     "landing_mechanics": 3,
+    "lanzamientos_mmss": 3.5,
     "plyo_jump": 4,
     "core_stability": 5,
     "mobility_prehab": 6,
@@ -272,6 +279,7 @@ CATEGORY_DISPLAY_LABELS = {
     "strength_loaded": "Strength / loaded",
     "olympic_derivatives": "Olympic derivatives",
     "plyo_jump": "Plyo / jump",
+    "lanzamientos_mmss": "Lanzamientos MMSS",
     "landing_mechanics": "Landing mechanics",
     "iso": "Isometric",
     "core_stability": "Core / stability",
@@ -1651,7 +1659,13 @@ def _infer_exercise_category(exercise_name: str) -> str:
 # Copenhagen/aductores (Harøy et al. 2019, lesion de ingle) y Nordic
 # (isquiotibiales). Decision del entrenador (oct/2026). Para revertir un caso
 # basta con sacar su palabra clave de esta lista.
+# PR U (export real): los "chop" (Half Kneeling Chop, Band/Plate Chop) son
+# core y las plyo push up / side toss son lanzamientos de tren superior;
+# ninguno suma contactos de salto.
 EXERCISE_CATEGORY_OVERRIDES = (
+    ("chop", "core_stability"),
+    ("plyo push", "lanzamientos_mmss"),
+    ("side toss", "lanzamientos_mmss"),
     ("copenhagen", "mobility_prehab"),
     ("adductor squeeze", "mobility_prehab"),
     ("nordic", "mobility_prehab"),
@@ -1735,6 +1749,11 @@ PREPARED_RAW_WORKOUT_COLUMNS = {
     "Distance_m",
     "is_invalid",
     "is_untagged",
+    # PR U: un frame preparado antes del catalogo pliometrico (historial
+    # guardado con columnas viejas) se vuelve a preparar.
+    "plyo_class",
+    "reps_implausible",
+    "Throws",
 }
 
 
@@ -1908,7 +1927,9 @@ def _mark_prepared_raw_workouts_df(df: pd.DataFrame | None) -> pd.DataFrame | No
     return df
 
 
-def prepare_raw_workouts_df(raw_df: pd.DataFrame | None) -> pd.DataFrame | None:
+def prepare_raw_workouts_df(
+    raw_df: pd.DataFrame | None, *, plyo_catalog: pd.DataFrame | None = None
+) -> pd.DataFrame | None:
     if raw_df is None:
         return None
     if is_prepared_raw_workouts_df(raw_df):
@@ -1958,9 +1979,14 @@ def prepare_raw_workouts_df(raw_df: pd.DataFrame | None) -> pd.DataFrame | None:
             "strength_pattern",
             "is_invalid",
             "is_untagged",
+            "plyo_class",
+            "reps_implausible",
+            "Throws",
         ]:
             if column not in df.columns:
-                df[column] = pd.Series(dtype=object if column in {"Category", "stimulus_category", "strength_pattern"} else "float64")
+                df[column] = pd.Series(
+                    dtype=object if column in {"Category", "stimulus_category", "strength_pattern", "plyo_class"} else "float64"
+                )
         if "is_invalid" in df.columns:
             df["is_invalid"] = df["is_invalid"].astype(bool)
         if "is_untagged" in df.columns:
@@ -2043,6 +2069,20 @@ def prepare_raw_workouts_df(raw_df: pd.DataFrame | None) -> pd.DataFrame | None:
 
     result = pd.to_numeric(df.get("Result", pd.Series(index=df.index, dtype="float64")), errors="coerce")
     reps = pd.to_numeric(df.get("Reps", pd.Series(index=df.index, dtype="float64")), errors="coerce")
+    # PR U: tope de plausibilidad de reps por serie. La fila no se borra: sus
+    # reps quedan en Reps_raw y se excluye de tonelaje, contactos y
+    # exposiciones (caso real: Depth Jump con Reps = 93.885.720.000).
+    from modules.plyo_catalog import REPS_CAP_DEFAULT, REPS_CAP_JUMP_DLO
+
+    jump_or_dlo = df["stimulus_category"].isin(["plyo_jump", "landing_mechanics", "olympic_derivatives"])
+    reps_cap = jump_or_dlo.map({True: REPS_CAP_JUMP_DLO, False: REPS_CAP_DEFAULT})
+    implausible = reps.gt(reps_cap)
+    df["Reps_raw"] = reps
+    df["reps_implausible"] = implausible
+    if implausible.any():
+        reps = reps.mask(implausible)
+        if "Reps" in df.columns:
+            df["Reps"] = df["Reps"].mask(implausible)
     sets = pd.to_numeric(df.get("Sets", pd.Series(index=df.index, dtype="float64")), errors="coerce")
     if "Set Number" in df.columns:
         # Export por serie (TeamBuildr): cada fila ES una serie. Sin esto,
@@ -2067,8 +2107,16 @@ def prepare_raw_workouts_df(raw_df: pd.DataFrame | None) -> pd.DataFrame | None:
 
     df = _ensure_session_date(add_strength_detail_columns(df))
 
-    contacts_mask = df["stimulus_category"].isin(["plyo_jump", "landing_mechanics"]) & reps.gt(0)
-    df.loc[contacts_mask, "Contacts"] = reps.loc[contacts_mask]
+    # Aterrizajes: un contacto por rep. Pliometria: segun el catalogo
+    # pliometrico (clase, contactos por rep y por pierna; modules.plyo_catalog).
+    landing_mask = df["stimulus_category"].eq("landing_mechanics") & reps.gt(0)
+    df.loc[landing_mask, "Contacts"] = reps.loc[landing_mask]
+    df["Throws"] = pd.Series(index=df.index, dtype="float64")
+    throws_mask = df["stimulus_category"].eq("lanzamientos_mmss") & reps.gt(0)
+    df.loc[throws_mask, "Throws"] = reps.loc[throws_mask]
+    from modules.plyo_catalog import apply_catalog
+
+    df = apply_catalog(df, reps, catalog=plyo_catalog)
 
     dlo_mask = df["stimulus_category"].eq("olympic_derivatives") & reps.gt(0)
     # DLO se monitorea por exposicion tecnica, no por tonelaje acumulado.

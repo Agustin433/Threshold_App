@@ -96,7 +96,7 @@ class RealTagsTest(unittest.TestCase):
             "Core_Plank": "core_stability",
             "Core_Dead_Bug": "core_stability",
             "Core_Carry": "core_stability",
-            "Ballistic MMSS": "plyo_jump",
+            "Ballistic MMSS": "lanzamientos_mmss",  # PR U: lanzamientos, no contactos
             "Mobility MMII": "mobility_prehab",
             "Tejidos": "mobility_prehab",
             "Breathing": "mobility_prehab",
@@ -112,7 +112,7 @@ class RealTagsTest(unittest.TestCase):
             "Banded Face Pull": "strength_loaded",
             "Half Kneeling Ankle Dorsiflexion": "mobility_prehab",
             "Rack Assisted Hip Airplane": "mobility_prehab",
-            "Mb Chest Pass to Floor": "plyo_jump",
+            "Mb Chest Pass to Floor": "lanzamientos_mmss",  # PR U
         }
         for exercise, expected in cases.items():
             with self.subTest(exercise=exercise):

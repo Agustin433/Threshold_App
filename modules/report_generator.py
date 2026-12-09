@@ -455,6 +455,12 @@ PROFESSIONAL_EXPOSURE_CATEGORY_SPECS = (
         "unit": "contactos",
     },
     {
+        "title": "Lanzamientos MMSS",
+        "categories": ("lanzamientos_mmss",),
+        "value_col": "Throws",
+        "unit": "lanzamientos",
+    },
+    {
         "title": "Derivados olímpicos",
         "categories": ("olympic_derivatives",),
         "value_col": "Exposures",
@@ -9116,11 +9122,15 @@ def _build_professional_exposure_payload(
             "context_link": "",
         }
 
+    from modules.plyo_catalog import implausible_reps_rows
+
+    implausible = implausible_reps_rows(athlete_df)
     invalid = athlete_df.get("is_invalid", pd.Series(False, index=athlete_df.index)).fillna(False)
     untagged = athlete_df.get("is_untagged", pd.Series(False, index=athlete_df.index)).fillna(False)
     athlete_df = athlete_df[~invalid & ~untagged].copy()
     if athlete_df.empty:
         return {
+            "implausible": implausible,
             "title": "Exposición del bloque / contenido entrenado",
             "state": "missing",
             "message": "No hay raw workouts clasificados para resumir la exposición del bloque.",
@@ -9172,6 +9182,9 @@ def _build_professional_exposure_payload(
     region_series: dict[str, float] = {}
     for spec in PROFESSIONAL_EXPOSURE_CATEGORY_SPECS:
         subset = athlete_df[athlete_df["stimulus_category"].isin(spec["categories"])].copy()
+        if spec["value_col"] == "Throws" and "Throws" in athlete_df.columns:
+            # Incluye ejercicios del catalogo con clase "lanzamiento".
+            subset = athlete_df[pd.to_numeric(athlete_df["Throws"], errors="coerce").gt(0)].copy()
         sessions = _sessions(subset)
         is_strength = tuple(spec["categories"]) == ("strength_loaded",)
         value_sum = _sum(subset, str(spec["value_col"]))
@@ -9190,6 +9203,30 @@ def _build_professional_exposure_payload(
             }
         )
         ranking_rows.append({"title": str(spec["title"]), "sessions": sessions})
+        if spec["value_col"] == "Contacts":
+            # PR U: contactos por clase del catalogo pliometrico. Sin
+            # clasificar se muestra como tal; sin umbrales.
+            from modules.plyo_catalog import CONTACT_STACK_ORDER, stack_label
+
+            labeled = subset.assign(
+                _clase=[
+                    stack_label(category, plyo_class)
+                    for category, plyo_class in zip(
+                        subset["stimulus_category"], subset.get("plyo_class", pd.Series(pd.NA, index=subset.index))
+                    )
+                ]
+            )
+            for label in CONTACT_STACK_ORDER:
+                class_rows = labeled[labeled["_clase"] == label]
+                class_contacts = _sum(class_rows, "Contacts")
+                if class_contacts is None or class_contacts <= 0:
+                    continue
+                rows.append({
+                    "Estímulo": f"  · {label}",
+                    "Dosis": _professional_number_text(class_contacts, digits=0, unit="contactos"),
+                    "Sesiones": str(_sessions(class_rows)) if _sessions(class_rows) > 0 else PDF_MISSING_TEXT,
+                    "Ejercicios clave": _professional_join_labels(_top_exercises(class_rows, limit=2)),
+                })
         if is_strength and "strength_pattern" in subset.columns:
             pattern_rows = []
             for pattern, pattern_df in subset.groupby(subset["strength_pattern"].fillna("sin_patron")):
@@ -9259,6 +9296,7 @@ def _build_professional_exposure_payload(
     context_link = _professional_visible_metric_text(context_link)
     state_label = "available" if len(rows) >= 2 else "partial" if rows else "missing"
     return {
+        "implausible": implausible,
         "title": "Exposición del bloque / contenido entrenado",
         "state": state_label,
         "message": "" if rows else "Faltan raw workouts suficientes para resumir la exposición del bloque.",
@@ -12836,6 +12874,20 @@ def _generate_professional_profile_pdf_reportlab(
         target.append(summary_box)
         target.append(Spacer(1, 4 * mm))
         target.append(_dataframe_table(exposure_payload.get("table"), col_widths_mm=[40, 28, 24, 82]))
+        implausible = exposure_payload.get("implausible")
+        if isinstance(implausible, pd.DataFrame) and not implausible.empty:
+            # PR U: series excluidas de contactos/tonelaje/exposiciones.
+            target.append(Spacer(1, 3 * mm))
+            target.append(_bullet_box(
+                "Series con reps imposibles (revisar en TeamBuildr)",
+                [
+                    f"{row['Fecha']} · {row['Ejercicio']} · serie {row['Serie']} · reps = {row['Reps']}"
+                    for _, row in implausible.head(10).iterrows()
+                ] + ([f"y {len(implausible) - 10} más."] if len(implausible) > 10 else [])
+                + ["No entran en contactos, tonelaje ni exposiciones."],
+                width_mm=174,
+                style_name="ProfMuted",
+            ))
 
     def _append_full_integrated_page(target: list[object]) -> None:
         target.append(
