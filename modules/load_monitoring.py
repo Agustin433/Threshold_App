@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unicodedata
+from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
@@ -132,7 +133,10 @@ MONOTONY_MAX_MISSING_FRAC = 0.34
 from modules.rpe_coverage import (  # noqa: E402 - la definicion de cobertura vive alli
     COVERAGE_MIN,
     REGISTER_RPE_BASE,
+    RpeCoverage,
+    acwr_display_text,
     acwr_frame_week_coverage,
+    coverage_from_acwr_frame,
     rolling_coverage_counts,
 )
 
@@ -398,6 +402,141 @@ def acwr_unavailable_reason(row: pd.Series | None) -> str:
             return f"historial de {int(days)} de {ACWR_MIN_HISTORY_DAYS} días"
         return "historial insuficiente"
     return "sin carga crónica"
+
+
+# ── Gate unico del ACWR (PR W) ─────────────────────────────────────────
+# Toda vista que muestra un ACWR (PDF pag. 2, su grafico, el anexo,
+# Atleta > Recorrido / Carga / Resumen, Hoy y Equipo) lo lee de aca.
+# Regla: el valor que se mostraria es el del ultimo dia entrenado hasta la
+# fecha de referencia; su validez la decide el gate diario de `calc_acwr`,
+# que mira la cobertura de sRPE de los 28 dias (y los 7) que terminan ESE
+# dia, no hoy: la validez de un numero depende de los datos que lo
+# produjeron. Bloqueado: sin numero (no se cae a un valor viejo valido).
+
+
+@dataclass(frozen=True)
+class AcwrReading:
+    """ACWR EWMA visible u oculto, con su fecha y su motivo."""
+
+    value: float | None
+    date: pd.Timestamp | None
+    gated: bool
+    reason: str
+    coverage: RpeCoverage | None
+    reference_date: pd.Timestamp
+
+    @property
+    def forming(self) -> bool:
+        return bool(self.value is not None and self.coverage is not None and self.coverage.forming)
+
+    @property
+    def formation_text(self) -> str:
+        return self.coverage.formation_text if self.forming else ""
+
+    @property
+    def display_text(self) -> str:
+        """"1.12", "ACWR al 20/11: 1.12 · carga cronica en formacion (...)", el motivo o "-"."""
+        return acwr_display_text(
+            self.value,
+            self.reason,
+            forming=self.forming,
+            stable_from=self.coverage.stable_from if self.coverage is not None else None,
+            value_date=self.date,
+            reference_date=self.reference_date,
+        )
+
+
+def _training_rows_until(acwr_df: pd.DataFrame | None, reference_date: object) -> pd.DataFrame:
+    if acwr_df is None or acwr_df.empty or "Date" not in acwr_df.columns:
+        return pd.DataFrame()
+    frame = acwr_df.copy()
+    frame["Date"] = pd.to_datetime(frame["Date"], errors="coerce").dt.normalize()
+    frame = frame.dropna(subset=["Date"]).sort_values("Date")
+    if reference_date is not None:
+        frame = frame[frame["Date"] <= pd.Timestamp(reference_date).normalize()]
+    if "Dia_Estado" in frame.columns:
+        return frame[frame["Dia_Estado"].ne(DAY_STATUS_REST)]
+    if "sRPE_diario" not in frame.columns:
+        return frame
+    return frame[pd.to_numeric(frame["sRPE_diario"], errors="coerce") > 0]
+
+
+def _row_acwr(row: pd.Series, register_text: str) -> tuple[float | None, str]:
+    """(valor, motivo) de una fila de `calc_acwr`; valor None si el gate la bloquea."""
+    reason = acwr_unavailable_reason(row)
+    if reason == REGISTER_RPE_BASE and str(register_text or "").strip():
+        reason = str(register_text).strip()
+    value = pd.to_numeric(pd.Series([row.get("ACWR_EWMA")]), errors="coerce").iloc[0]
+    if reason or pd.isna(value):
+        return None, reason
+    return float(value), ""
+
+
+def acwr_reading(
+    acwr_df: pd.DataFrame | None,
+    reference_date: object,
+    *,
+    register_text: str = "",
+) -> AcwrReading:
+    """El gate unico del ACWR, sobre el frame de `calc_acwr` de un atleta.
+
+    `register_text`: el pedido de registro con la proyeccion (PR S,
+    `RpeCoverage.register_text` a hoy); reemplaza al motivo generico cuando
+    el bloqueo es por cobertura. Es el "que hacer", no decide la validez.
+    """
+    reference = pd.Timestamp(reference_date).normalize()
+    rows = _training_rows_until(acwr_df, reference)
+    if rows.empty:
+        return AcwrReading(None, None, False, "", None, reference)
+    row = rows.iloc[-1]
+    value, reason = _row_acwr(row, register_text)
+    date = pd.Timestamp(row["Date"])
+    coverage = coverage_from_acwr_frame(acwr_df, date)
+    return AcwrReading(value, date, bool(reason), reason, coverage, reference)
+
+
+def weekly_acwr_gate(acwr_df: pd.DataFrame | None, reference_date: object | None = None) -> pd.DataFrame:
+    """El gate unico semana a semana: week_start, date, value (None si bloqueado), gated.
+
+    Una fila por semana (lunes) con dias entrenados hasta `reference_date`
+    (sin limite si es None). El punto de la semana es el ACWR de su ultimo
+    dia entrenado, solo si el gate de ese dia lo habilita.
+    """
+    columns = ["week_start", "date", "value", "gated"]
+    rows = _training_rows_until(acwr_df, reference_date)
+    if rows.empty:
+        return pd.DataFrame(columns=columns)
+    rows = rows.assign(week_start=rows["Date"] - pd.to_timedelta(rows["Date"].dt.day_of_week, unit="D"))
+    records = []
+    for week, week_rows in rows.groupby("week_start"):
+        last = week_rows.iloc[-1]
+        value, reason = _row_acwr(last, "")
+        records.append({"week_start": pd.Timestamp(week), "date": pd.Timestamp(last["Date"]),
+                        "value": value, "gated": bool(reason) or value is None})
+    return pd.DataFrame(records, columns=columns)
+
+
+def weekly_acwr_points(
+    acwr_df: pd.DataFrame | None,
+    week_starts: list[pd.Timestamp],
+    reference_date: object,
+) -> dict[pd.Timestamp, float]:
+    """ACWR por semana (lunes) para los graficos: el gate unico, semana a semana.
+
+    El punto de una semana es el ACWR de su ultimo dia entrenado (hasta la
+    fecha de referencia), solo si el gate lo habilita ese dia. Semana
+    bloqueada o sin dias entrenados: sin punto (el grafico no interpola).
+    Asi el punto de la semana actual es el mismo ACWR que dice el texto.
+    """
+    gate = weekly_acwr_gate(acwr_df, reference_date)
+    wanted = {pd.Timestamp(week).normalize() for week in week_starts}
+    return {
+        pd.Timestamp(row.week_start): float(row.value)
+        for row in gate.itertuples(index=False)
+        if pd.Timestamp(row.week_start) in wanted and row.value is not None and not pd.isna(row.value)
+    }
+
+
 
 
 def _normalized_daily_loads(series: pd.Series) -> pd.Series:

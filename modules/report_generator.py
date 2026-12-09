@@ -88,6 +88,7 @@ from modules.jump_analysis import (
     compute_evaluation_changes,
     radar_reference_athletes,
     radar_fallback_rows,
+    unclassified_profile_label,
     radar_is_drawable,
     radar_reference_caption,
     NO_IMPULSE_COMPARISON_SIGNAL,
@@ -1316,72 +1317,77 @@ def athlete_registration_coverage(
     return coverages.get(athlete_match_key(athlete))
 
 
-def _acwr_dated_text(acwr_value: float | None, acwr_row: pd.Series | None) -> str:
-    """"1.12", o "ACWR al 20/11: 1.12" si el valor es anterior a la fecha del reporte."""
-    if acwr_value is None:
-        return _professional_number_text(acwr_value, digits=2)
-    return acwr_display_text(
-        acwr_value,
-        "",
-        value_date=acwr_row.get("Date") if acwr_row is not None else None,
-        reference_date=app_now(),
-    )
+def _athlete_acwr_reading(
+    state: dict[str, pd.DataFrame | None],
+    athlete: str,
+    reference_date: object | None = None,
+):
+    """El gate unico (`load_monitoring.acwr_reading`) con el pedido de registro del atleta."""
+    from modules.load_monitoring import acwr_reading
+
+    reference = pd.Timestamp(reference_date if reference_date is not None else app_now()).normalize()
+    acwr_df = (state.get("acwr_dict") or {}).get(athlete)
+    registration = athlete_registration_coverage(state, athlete, reference)
+    register_text = registration.register_text if registration is not None else ""
+    return acwr_reading(acwr_df, reference, register_text=register_text)
 
 
 def _athlete_acwr_coverage(state: dict[str, pd.DataFrame | None], athlete: str) -> RpeCoverage | None:
-    """Cobertura de sRPE del atleta al ultimo dia entrenado (la misma que gatea el ACWR)."""
-    acwr_df = (state.get("acwr_dict") or {}).get(athlete)
-    row = _latest_acwr_row(state, athlete)
-    if acwr_df is None or row is None:
-        return None
-    return coverage_from_acwr_frame(acwr_df, row.get("Date"))
+    """Cobertura de sRPE del atleta a la fecha del ACWR que se muestra (la misma que lo gatea)."""
+    return _athlete_acwr_reading(state, athlete).coverage
 
 
 def _professional_load_quality_gate(state: dict[str, pd.DataFrame | None], athlete: str) -> tuple[bool, str]:
-    """(gated, motivo) leido del propio modelo de ACWR (`calc_acwr`).
+    """(gated, motivo) del gate unico del ACWR (`load_monitoring.acwr_reading`).
 
     El gate vive en el modelo: `calc_acwr` deja el ACWR en NaN y explica por
-    que en `ACWR_Estado` (sesiones entrenadas sin sRPE, historial corto o sin
-    carga cronica). El reporte solo lo traduce a texto. Un frame sin
-    `ACWR_Estado` (armado a mano o de una version vieja) no gatea.
+    que en `ACWR_Estado` (cobertura de sRPE de los 28 dias hasta ESE dia,
+    historial corto o sin carga cronica). Un frame sin `ACWR_Estado` (armado
+    a mano o de una version vieja) no gatea.
     """
-    reason = acwr_unavailable_reason(_latest_acwr_row(state, athlete))
-    if reason == REGISTER_RPE_BASE:
-        # PR S: el pedido de registro con la proyeccion hacia adelante.
-        registration = athlete_registration_coverage(state, athlete)
-        if registration is not None and registration.register_text:
-            reason = registration.register_text
-    return bool(reason), reason
+    reading = _athlete_acwr_reading(state, athlete)
+    return reading.gated, reading.reason
 
 
-def professional_acwr_reading(state: dict[str, pd.DataFrame | None], athlete: str) -> dict[str, object]:
-    """ACWR EWMA tal como lo muestra el PDF profe (fila "ACWR EWMA" de Carga interna).
+def professional_acwr_reading(
+    state: dict[str, pd.DataFrame | None],
+    athlete: str,
+    *,
+    reference_date: object | None = None,
+) -> dict[str, object]:
+    """El ACWR de toda la app: PDF (pag. 2, su grafico y el anexo), Recorrido, Carga, Resumen, Hoy y Equipo.
 
-    Una sola lectura para el PDF y Atleta > Recorrido:
-    - gated: el modelo (`calc_acwr`) lo dejo en NaN; `reason` dice por que
-      (con cobertura < 70%, el pedido de registro con la proyeccion de PR S).
-    - si no: el valor del ultimo dia entrenado, con su fecha si es anterior
-      a hoy ("ACWR al 20/11: 1.12") y la leyenda de cronica en formacion.
+    Envuelve `load_monitoring.acwr_reading` (el gate unico): el valor del
+    ultimo dia entrenado, valido solo si la cobertura de sRPE de los 28 dias
+    que terminan ese dia lo habilita. Claves:
+    - gated / reason: bloqueado y por que (con < 70%, el pedido de registro).
+    - value / date: el numero (None si bloqueado) y el dia que lo produjo.
+    - display: lo que muestran las vistas de la app ("1.12", "ACWR al
+      20/11: 1.12 · carga cronica en formacion (...)" o el motivo).
+    - text: la fila "ACWR EWMA" del anexo y la linea de la pag. 2
+      ("No calculable (motivo)" si esta bloqueado).
+    `reference_date`: hoy por defecto; Hoy la usa con la semana elegida.
     """
-    acwr_row = _latest_acwr_row(state, athlete)
-    acwr_value = _coerce_float(acwr_row.get("ACWR_EWMA")) if acwr_row is not None else None
-    gated, reason = _professional_load_quality_gate(state, athlete)
-    acwr_coverage = _athlete_acwr_coverage(state, athlete)
-    forming = bool(acwr_value is not None and acwr_coverage is not None and acwr_coverage.forming)
-    formation_text = acwr_coverage.formation_text if forming else ""
-    shown = _acwr_dated_text(acwr_value, acwr_row) + (f" · {formation_text}" if formation_text else "")
-    text = f"No calculable ({reason})" if gated else shown
-    value_text = shown if not gated and acwr_value is not None else None
+    reading = _athlete_acwr_reading(state, athlete, reference_date)
+    display = reading.display_text
+    if reading.gated:
+        text = f"No calculable ({reading.reason})"
+    elif reading.value is None:
+        text = "-"
+    else:
+        text = display
     return {
-        "gated": bool(gated),
-        "reason": reason,
-        "value": None if gated else acwr_value,
-        "date": acwr_row.get("Date") if acwr_row is not None else None,
-        "forming": forming,
-        "formation_text": formation_text,
+        "gated": reading.gated,
+        "reason": reading.reason,
+        "value": reading.value,
+        "date": reading.date,
+        "forming": reading.forming,
+        "formation_text": reading.formation_text,
+        "display": display,
         "text": text,
-        "value_text": value_text,
-        "coverage": acwr_coverage,
+        "value_text": display if reading.value is not None else None,
+        "coverage": reading.coverage,
+        "reading": reading,
     }
 
 
@@ -2296,11 +2302,12 @@ def build_report_executive_sheet(
             )
 
         weekly_value = _display_metric(load_row.get("weekly_sRPE"), digits=0)
+        executive_acwr = professional_acwr_reading(state, effective_athlete)
         weekly_detail = " | ".join(
             part for part in [
                 f"{_display_metric(load_row.get('sessions_count'), digits=0)} sesión(es)" if _coerce_float(load_row.get("sessions_count")) is not None else None,
-                f"ACWR EWMA {acwr_display_text(load_row.get('ACWR_EWMA_last'), _professional_load_quality_gate(state, effective_athlete)[1] or load_row.get('ACWR_reason_last'), forming=load_row.get('rpe_coverage_forming'), stable_from=load_row.get('rpe_stable_from'), value_date=load_row.get('ACWR_date_last'), reference_date=app_now())}"
-                if _coerce_float(load_row.get("ACWR_EWMA_last")) is not None or str(load_row.get("ACWR_reason_last") or "").startswith("Registrá")
+                f"ACWR EWMA {executive_acwr['display']}"
+                if executive_acwr["value"] is not None or executive_acwr["gated"]
                 else None,
                 f"Monotonía {_display_metric(load_row.get('monotony'), digits=2)}" if _coerce_float(load_row.get("monotony")) is not None else None,
             ]
@@ -4428,11 +4435,12 @@ def generate_module_insights(
     else:
         athlete_quality = _quality_athlete_row(quality_report, effective_athlete)
         quality_text = _quality_detail_text(athlete_quality)
+        insight_acwr = professional_acwr_reading(state, effective_athlete)
         weekly_parts = _compact_lines(
             [
                 f"sRPE semanal {_display_metric(current_load_row.get('weekly_sRPE'), digits=0)}" if _coerce_float(current_load_row.get("weekly_sRPE")) is not None else None,
-                f"ACWR EWMA {acwr_display_text(current_load_row.get('ACWR_EWMA_last'), _professional_load_quality_gate(state, effective_athlete)[1] or current_load_row.get('ACWR_reason_last'), forming=current_load_row.get('rpe_coverage_forming'), stable_from=current_load_row.get('rpe_stable_from'), value_date=current_load_row.get('ACWR_date_last'), reference_date=app_now())}"
-                if _coerce_float(current_load_row.get("ACWR_EWMA_last")) is not None or str(current_load_row.get("ACWR_reason_last") or "").startswith("Registrá")
+                f"ACWR EWMA {insight_acwr['display']}"
+                if insight_acwr["value"] is not None or insight_acwr["gated"]
                 else None,
                 completion_snapshot["value"] if completion_snapshot["numeric"] is not None else None,
             ]
@@ -8515,6 +8523,14 @@ def _build_professional_composite_profile_payload(
             "profile_source": "composite_snapshot",
         },
     )
+    # Con z y sin SJ (sin EUR) el clasificador no puede separar patrones:
+    # se dice que falta, en el PDF y en el Recorrido (PR W).
+    neuromuscular_profile = {
+        **neuromuscular_profile,
+        "profile_label": unclassified_profile_label(
+            neuromuscular_profile.get("profile_code"), neuromuscular_profile.get("profile_label"), snapshot_row
+        ),
+    }
     feedback_seed = neuromuscular_profile.get("feedback", {})
     if neuromuscular_profile.get("source") != "core":
         feedback_seed = {}
@@ -8602,7 +8618,8 @@ def professional_summary_readings(
 ) -> dict[str, object]:
     """Las lecturas del resumen ejecutivo del PDF profe (paginas 1 y 2), como datos.
 
-    La usan el PDF y Atleta > Recorrido, sobre el mismo `state` (el snapshot
+    La usan el PDF, Atleta > Recorrido y Atleta > Resumen (radar y lectura
+    de perfil), sobre el mismo `state` (el snapshot
     de `_current_report_state_snapshot` con el `jump_df` de Resumen): mismo
     historial preparado con `profile_df` (cohorte), mismo perfil compuesto,
     misma carga semanal con la cobertura de sRPE y el mismo ACWR. El PDF le
@@ -8641,7 +8658,7 @@ def professional_summary_readings(
         today=summary_today,
     )
     coverage = athlete_registration_coverage(state, athlete, summary_today)
-    acwr_coverage = _athlete_acwr_coverage(state, athlete)
+    acwr = professional_acwr_reading(state, athlete, reference_date=summary_today)
     wellness_history = _individual_history_frame(state, "wellness_history_df", "wellness_df")
     return {
         "athlete": athlete,
@@ -8661,11 +8678,9 @@ def professional_summary_readings(
         "weekly": weekly,
         "rpe_history": rpe_history,
         "coverage": coverage,
-        "acwr_coverage": acwr_coverage,
-        "load_items": psum.weekly_load_line_items(
-            weekly, rpe_history, athlete, coverage=coverage, acwr_coverage=acwr_coverage
-        ),
-        "acwr": professional_acwr_reading(state, athlete),
+        "acwr_coverage": acwr["coverage"],
+        "load_items": psum.weekly_load_line_items(weekly, rpe_history, athlete, coverage=coverage, acwr=acwr),
+        "acwr": acwr,
         "wellness_history": wellness_history,
         "wellness": psum.wellness_summary(wellness_history, athlete, today=summary_today),
     }
@@ -10861,9 +10876,10 @@ SUMMARY_CHANGE_NOTE = (
     "orientativo. Las alturas por tiempo de vuelo no dependen de la era."
 )
 SUMMARY_LOAD_NOTE = (
-    "Barras: suma de sRPE por semana (UA). Línea punteada: ACWR EWMA al cierre de cada semana, como contexto "
-    "(sin semáforo). Debajo de cada semana: sesiones completadas según el registro de TeamBuildr (raw), no el % "
-    "del export. * = semana en curso."
+    "Barras: suma de sRPE por semana (UA). Línea punteada: ACWR EWMA del último día entrenado de cada semana, "
+    "como contexto (sin semáforo); sin punto si ese día el registro de sRPE de sus 28 días no lo habilita. "
+    "Debajo de cada semana: sesiones completadas según el registro de TeamBuildr (raw), no el % del export. "
+    "* = semana en curso."
 )
 SUMMARY_HALF_CHART_MM = 74.0
 SUMMARY_HALF_FONT_PX = 22
@@ -13256,6 +13272,11 @@ def _generate_professional_profile_pdf_reportlab(
                 )
             )
             flow.append(_p(summary_readings["profile_caption"], "ProfMuted"))
+            # El rotulo del patron, el mismo del paso Perfil NM del Recorrido.
+            profile_label = psum.neuromuscular_profile_view(summary_readings)["label"]
+            if profile_label:
+                pattern_text = profile_label if profile_label.startswith("Patrón") else f"Patrón: {profile_label}"
+                flow.append(_p(f"{pattern_text}.", "ProfBody"))
         elif profile_row is None:
             flow.append(_p("Sin perfil con referencia para esta evaluación.", "ProfMuted"))
         elif summary_readings["profile_gap"]:

@@ -9,8 +9,9 @@ puede contradecir al PDF:
 
 - historial de saltos preparado con `profile_df` (cohorte de referencia);
 - Perfil NM = la tabla de z / percentiles del PDF (perfil compuesto);
-- carga con la cobertura de sRPE de PR S y el mismo ACWR (gate, fecha y
-  leyenda de cronica en formacion).
+- carga con la cobertura de sRPE de PR S y el ACWR del gate unico
+  (`professional_acwr_reading`: cobertura de los 28 dias hasta la fecha del
+  valor, fecha y leyenda de cronica en formacion).
 
 Regla de la app: sin dato, el paso queda INSUFFICIENT con el motivo escrito y
 sus nodos sin valor. Nunca un numero de relleno ni una frase generica con
@@ -24,7 +25,6 @@ from collections.abc import Mapping
 import pandas as pd
 
 from modules import professional_summary as psum
-from modules.rpe_coverage import REGISTER_RPE_BASE
 
 STATUS_OK = "ok"
 STATUS_INSUFFICIENT = "insufficient"
@@ -50,8 +50,8 @@ MAX_CHANGE_LINES = 4
 # Ejes del perfil que entran como nodos del grafo (el texto los lista todos).
 MAX_PROFILE_AXES = 4
 
-# Lineas de carga que van a "Hoy" (por codigo). La de cobertura solo cuando
-# pide algo: < 70% (registrar RPE) o cronica en formacion.
+# Lineas de carga que van a "Hoy" (por codigo). La de cobertura solo con
+# < 70% (registrar RPE); la del ACWR solo bloqueado o con cronica en formacion.
 TODAY_LOAD_CODES = frozenset({psum.LOAD_NO_SRPE, psum.LOAD_WEEKS_WITHOUT_RPE, psum.LOAD_ACWR_NO_DATA})
 
 
@@ -151,43 +151,36 @@ def _evaluation_step(readings: Mapping[str, object]) -> tuple[dict, list[str]]:
 def _neuromuscular_step(readings: Mapping[str, object]) -> tuple[dict, list[str]]:
     """La tabla de z (o percentiles) de la pagina 1 del PDF, como nodos.
 
-    Sin referencia (sin sexo en el perfil, grupo chico): INSUFFICIENT con el
-    motivo que da el motor de referencia. Nunca la lectura generica de
-    `build_jump_feedback_lines` sobre una fila sin z.
+    Sale de `psum.neuromuscular_profile_view`, la misma vista que el radar de
+    Atleta > Resumen. Sin referencia (sin sexo en el perfil, grupo chico):
+    INSUFFICIENT con el motivo que da el motor de referencia.
     """
     title = "Qué dice el perfil."
-    profile_row = readings.get("profile_row")
-    if profile_row is None:
+    view = psum.neuromuscular_profile_view(readings)
+    if view["status"] == psum.PROFILE_VIEW_MISSING:
         return _step("perfil_nm", "Perfil NM", "04 / PERFIL NM", title, STATUS_INSUFFICIENT,
-                     ["Sin evaluación: no hay perfil neuromuscular."], _empty_nodes(["Perfil"])), []
-    z_rows = list(readings.get("profile_z_rows") or [])
-    if not z_rows:
-        gap = str(readings.get("profile_gap") or "todavía no hay grupo de comparación")
-        reason = f"Sin cohorte de referencia: {gap}."
+                     [str(view["reason"])], _empty_nodes(["Perfil"])), []
+    if view["status"] == psum.PROFILE_VIEW_NO_REFERENCE:
+        reason = str(view["reason"])
         return _step("perfil_nm", "Perfil NM", "04 / PERFIL NM", title, STATUS_INSUFFICIENT,
-                     [reason, "Sin z ni percentiles no hay lectura de perfil: no se muestra una frase por defecto."],
-                     _empty_nodes(["Perfil"])), [reason]
-    composite = readings.get("composite_profile") or {}
-    nodes: list[dict[str, object]] = [{"label": "Perfil", "value": _text(composite.get("profile_label"))}]
+                     [reason, psum.PROFILE_NO_READING_TEXT], _empty_nodes(["Perfil"])), [reason]
+    z_rows = list(view["z_rows"])
+    nodes: list[dict[str, object]] = [{"label": "Perfil", "value": _text(view["label"])}]
     for row in z_rows[:MAX_PROFILE_AXES]:
         nodes.append({"label": str(row["Variable"]), "value": str(row["Comparación"])})
-    lines = [_text(composite.get("summary_line"))]
+    lines = [_text(view["label"]), _text(view["summary_line"])]
     lines += [f"{row['Variable']}: {row['Valor']} · {row['Comparación']}." for row in z_rows]
-    lines.append(_text(readings.get("profile_caption")))
+    lines.append(_text(view["caption"]))
     return _step("perfil_nm", "Perfil NM", "04 / PERFIL NM", title, STATUS_OK, [line for line in lines if line],
                  nodes), []
 
 
 def _acwr_node_value(readings: Mapping[str, object]) -> str | None:
-    """ACWR del PDF: gate con su motivo, valor con fecha y leyenda, o sin dato."""
+    """ACWR del gate unico (`professional_acwr_reading`): valor con fecha y leyenda, o el motivo."""
     acwr = readings.get("acwr") or {}
-    coverage = readings.get("coverage")
-    if acwr.get("gated"):
-        return _text(acwr.get("reason"))
-    if coverage is not None and coverage.pct is not None and not coverage.meets:
-        # Con < 70% en 28 dias el numero describe el registro, no la carga.
-        return _text(coverage.register_text) or REGISTER_RPE_BASE
-    return _text(acwr.get("value_text"))
+    if acwr.get("date") is None:
+        return None
+    return _text(acwr.get("display"))
 
 
 def _load_step(readings: Mapping[str, object]) -> tuple[dict, list[str]]:
@@ -199,13 +192,15 @@ def _load_step(readings: Mapping[str, object]) -> tuple[dict, list[str]]:
     sessions = int(pd.to_numeric(weekly["sessions"], errors="coerce").fillna(0).sum())
     items = list(readings.get("load_items") or [])
     coverage = readings.get("coverage")
-    acwr_coverage = readings.get("acwr_coverage")
+    acwr = readings.get("acwr") or {}
     today_lines = [item.text for item in items if item.code in TODAY_LOAD_CODES]
+    # A "Hoy": el ACWR si pide algo (bloqueado o con cronica en formacion) y
+    # la cobertura si esta por debajo del 70% (el habito de registro).
+    acwr_item = next((item for item in items if item.code == psum.LOAD_ACWR), None)
+    if acwr_item is not None and (acwr.get("gated") or acwr.get("forming")):
+        today_lines.insert(0, acwr_item.text)
     coverage_item = next((item for item in items if item.code == psum.LOAD_RPE_COVERAGE), None)
-    coverage_actionable = coverage is not None and coverage.pct is not None and (
-        not coverage.meets or (acwr_coverage is not None and acwr_coverage.forming)
-    )
-    if coverage_item is not None and coverage_actionable:
+    if coverage_item is not None and coverage is not None and coverage.pct is not None and not coverage.meets:
         today_lines.insert(0, coverage_item.text)
     if srpe.isna().all() and sessions == 0:
         return _step("carga", "Carga", eyebrow, title, STATUS_INSUFFICIENT,

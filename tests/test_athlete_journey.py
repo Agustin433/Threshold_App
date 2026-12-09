@@ -342,7 +342,7 @@ class StructuredAlertsTest(_StoreCase):
         )
         self.assertEqual(
             psum.weekly_load_lines(readings["weekly"], readings["rpe_history"], COHORT,
-                                   coverage=readings["coverage"], acwr_coverage=readings["acwr_coverage"]),
+                                   coverage=readings["coverage"], acwr=readings["acwr"]),
             [item.text for item in readings["load_items"]],
         )
 

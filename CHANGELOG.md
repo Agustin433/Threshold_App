@@ -2,6 +2,37 @@
 
 Resumen acumulado del trabajo de estabilizacion y consolidacion hecho hasta este checkpoint.
 
+## 2026-12-09 - PR W: un solo gate de ACWR y un solo perfil en todas las vistas del atleta
+
+1. Gate unico del ACWR: `load_monitoring.acwr_reading` (puro) y
+   `report_generator.professional_acwr_reading` (con el pedido de registro).
+   El ACWR que se muestra es el del ultimo dia entrenado; vale si la
+   cobertura de sRPE de los 28 dias que terminan ESE dia lo habilita (gate
+   diario de `calc_acwr`), no la de hoy. Si esta bloqueado no hay numero (no
+   se cae a un valor viejo). Fecha anterior a hoy: "ACWR al dd/mm: x.xx".
+   Lo leen la pag. 2 del PDF (texto y grafico), el anexo (fila y grafico de
+   carga), la hoja ejecutiva, los insights, Recorrido, Atleta > Carga,
+   Atleta > Resumen, Hoy (con la semana elegida) y Equipo. El KPI de registro
+   (% de RPE en los 28 dias hasta hoy) sigue igual: mide el habito.
+2. Pag. 2: la linea de cobertura ya no decide si el ACWR "se muestra"; hay
+   una linea "ACWR EWMA: ..." con el mismo texto que la fila del anexo. El
+   pedido de registro aparece una vez.
+3. Graficos semanales (pag. 2 y anexo): punto = ACWR del ultimo dia
+   entrenado de la semana si el gate lo habilita (antes: el ultimo valor
+   valido de la semana en la pag. 2 y el domingo de descanso en el anexo).
+   Semana bloqueada: sin punto, sin interpolar.
+4. Atleta > Resumen: radar, lectura de perfil y ACWR salen de
+   `professional_summary_readings` (historial de plataforma preparado con
+   `profile_df`). `professional_summary.neuromuscular_profile_view`: la misma
+   vista para Resumen y el paso Perfil NM del Recorrido.
+5. Perfil con z y sin SJ: "Patrón sin clasificar: falta SJ para calcular el
+   EUR" en vez de "Sin patrón definido" (`jump_analysis.unclassified_profile_label`),
+   en el PDF (pag. 1) y en el Recorrido.
+6. `tests/test_acwr_single_gate.py`: atleta que entreno hasta el 13/11 con
+   75% de RPE a esa fecha y 67% a hoy (antes: pag. 2 ocultaba el ACWR y el
+   anexo lo mostraba); Lucas sin puntos en las semanas bloqueadas; radar de
+   Resumen == tabla de z del PDF == Perfil NM.
+
 ## 2026-12-09 - PR V: Recorrido con los mismos datos que Resumen y el PDF profe
 
 1. Bug de PR #54: Recorrido leia el `jump_df` de sesion, preparado sin

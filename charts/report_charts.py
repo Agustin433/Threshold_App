@@ -263,13 +263,14 @@ def weekly_load_frame(
                 chronic = chronic.where(~status.isin(CHRONIC_NOT_ESTABLISHED))
             result["chronic_weekly"] = chronic.reindex(result.index)
         if "ACWR_EWMA" in last.columns:
-            acwr = pd.to_numeric(last["ACWR_EWMA"], errors="coerce")
-            if "ACWR_Estado" in last.columns:
-                status = last["ACWR_Estado"].astype(str).str.strip()
-                acwr = acwr.where(status.eq("ok"))
-                not_calc = status.ne("ok").reindex(result.index).fillna(False).astype(bool)
-            else:
-                not_calc = acwr.isna().reindex(result.index).fillna(False).astype(bool)
+            # El gate unico del ACWR (PR W): el punto de la semana es el ACWR de
+            # su ultimo dia entrenado si ese dia el gate lo habilita (no el del
+            # domingo de descanso). Bloqueado: "no calculable", sin punto.
+            from modules.load_monitoring import weekly_acwr_gate
+
+            gate = weekly_acwr_gate(acwr_df).set_index("week_start")
+            acwr = pd.to_numeric(gate["value"], errors="coerce")
+            not_calc = gate["gated"].astype(bool).reindex(result.index).fillna(False).astype(bool)
             result["acwr_ewma"] = acwr.reindex(result.index)
             result["acwr_not_calculable"] = not_calc & has_data
     # Sin datos esa semana: la cronica y el ACWR se cortan (no se interpolan).
