@@ -9,6 +9,7 @@ from modules.app_clock import app_today
 
 from modules.athlete_profile import missing_profile_fields
 from modules.load_monitoring import athlete_match_key, training_dates_by_athlete
+from modules.rpe_coverage import COVERAGE_MIN, COVERAGE_WINDOW_DAYS, registration_by_athlete
 
 
 DATASET_CONFIG = (
@@ -58,9 +59,10 @@ def _format_date(value) -> str:
     return pd.Timestamp(value).strftime("%Y-%m-%d")
 
 
-# Cobertura de sRPE por debajo de este % de sesiones = semaforo rojo. Con
-# menos de 6 de cada 10 sesiones reportadas la carga interna no es evaluable.
+# Semaforo de la vista Datos (calidad del registro). NO decide la lectura de
+# carga: esa la deciden `rpe_coverage` (28 d, 70%) y el gate unico del ACWR.
 SRPE_COVERAGE_RED_PCT = 60.0
+WELLNESS_GREEN_PCT = 70.0
 
 
 def _window_bounds(reference_date=None, window_days: int = 42) -> tuple[pd.Timestamp, pd.Timestamp]:
@@ -332,42 +334,53 @@ def _build_athlete_summary(
         wellness_full["_quality_date"] = _coerce_dates(wellness_df, ("Date",)).values
         wellness_full["_athlete"] = _athlete_series(wellness_full).values
 
+    # Con Raw Workouts, RPE y bienestar salen de `rpe_coverage.registration_by_athlete`:
+    # la MISMA funcion y ventana (28 d) que el KPI de Hoy y el PDF profe.
+    # Bienestar = sesiones con bienestar ese dia / sesiones (nunca > 100%).
+    # Este resumen es para la vista Datos: ninguna lectura de carga lo consume.
+    registrations = registration_by_athlete(raw_df, rpe_df, wellness_df, reference_ts) if training_ledger else {}
+    calendar_start = reference_ts - pd.Timedelta(days=COVERAGE_WINDOW_DAYS - 1)
+
     rows: list[dict[str, object]] = []
     for athlete in sorted(set(athletes)):
-        athlete_rpe = rpe_window[rpe_window["_athlete"] == athlete] if not rpe_window.empty else rpe_window
-        athlete_wellness = wellness_window[wellness_window["_athlete"] == athlete] if not wellness_window.empty else wellness_window
-
-        srpe_dates = set(pd.to_datetime(athlete_rpe["_quality_date"].dropna()).dt.normalize())
-        srpe_days = len(srpe_dates)
-        wellness_days = int(athlete_wellness["_quality_date"].dropna().nunique())
-        # Cobertura de sRPE = sesiones con sRPE / sesiones realizadas. Antes el
-        # denominador era la ventana en dias calendario: un atleta que entrena
-        # 3 veces por semana y reporta todo no podia superar ~43% y quedaba en
-        # rojo siempre. Las sesiones realizadas salen del Raw Workouts (mas
-        # cualquier dia con sRPE, que tambien implica sesion). Sin Raw
-        # Workouts del atleta en la ventana no hay forma de saber cuantas
-        # sesiones hizo: se conserva la base calendario y se rotula.
-        ledger_dates = training_ledger.get(athlete_match_key(athlete), pd.DatetimeIndex([]))
-        ledger_in_window = {day for day in ledger_dates if window_start <= day <= reference_ts}
-        if ledger_in_window:
-            sessions_done = len(ledger_in_window | srpe_dates)
-            srpe_pct = round((srpe_days / sessions_done) * 100, 1)
+        registration = registrations.get(athlete_match_key(athlete))
+        if registration is not None and registration.sessions:
+            sessions_done = registration.sessions
+            srpe_days = registration.rpe.logged
+            srpe_pct = round(registration.rpe.pct, 1)
+            wellness_days = registration.wellness_logged
+            wellness_pct = round(registration.wellness_pct, 1)
             coverage_basis = COVERAGE_BASIS_SESSIONS
         else:
+            # Sin sesiones en Raw Workouts no hay denominador de sesiones: el
+            # sRPE se rotula sobre dias calendario (28 d) y el bienestar queda
+            # sin porcentaje (no se divide bienestar por dias con RPE).
+            athlete_rpe = rpe_window[rpe_window["_athlete"] == athlete] if not rpe_window.empty else rpe_window
+            athlete_wellness = (
+                wellness_window[wellness_window["_athlete"] == athlete] if not wellness_window.empty else wellness_window
+            )
+            rpe_days = pd.to_datetime(athlete_rpe["_quality_date"].dropna()).dt.normalize()
+            wellness_dates = pd.to_datetime(athlete_wellness["_quality_date"].dropna()).dt.normalize()
             sessions_done = None
-            srpe_pct = round((srpe_days / window_days) * 100, 1) if window_days > 0 else 0.0
+            srpe_days = int(rpe_days[rpe_days >= calendar_start].nunique())
+            srpe_pct = round((srpe_days / COVERAGE_WINDOW_DAYS) * 100, 1)
+            wellness_days = int(wellness_dates[wellness_dates >= calendar_start].nunique())
+            wellness_pct = float("nan")
             coverage_basis = COVERAGE_BASIS_CALENDAR
-        wellness_pct = round((wellness_days / srpe_days) * 100, 1) if srpe_days > 0 else 0.0
 
         athlete_rpe_full = rpe_full[rpe_full["_athlete"] == athlete] if not rpe_full.empty else rpe_full
         athlete_wellness_full = (
             wellness_full[wellness_full["_athlete"] == athlete] if not wellness_full.empty else wellness_full
         )
 
-        if srpe_pct >= 80 and wellness_pct >= 70:
-            traffic_light = "🟢 Verde"
-        elif srpe_pct < SRPE_COVERAGE_RED_PCT or wellness_pct < 50:
+        # Semaforo de la vista Datos (registro, no carga). El rojo lo decide
+        # solo el RPE; el bienestar puede bajar a amarillo, nunca a rojo.
+        rpe_ok = srpe_pct >= COVERAGE_MIN * 100 - 1e-9
+        wellness_ok = not pd.isna(wellness_pct) and wellness_pct >= WELLNESS_GREEN_PCT
+        if coverage_basis != COVERAGE_BASIS_SESSIONS or srpe_pct < SRPE_COVERAGE_RED_PCT:
             traffic_light = "🔴 Rojo"
+        elif rpe_ok and wellness_ok:
+            traffic_light = "🟢 Verde"
         else:
             traffic_light = "🟡 Amarillo"
 
@@ -431,7 +444,7 @@ def _build_alerts(
         for _, row in athlete_summary.iterrows():
             srpe_pct = float(row["% cobertura sRPE"])
             wellness_pct = float(row["% cobertura Wellness"])
-            if srpe_pct > 0 and wellness_pct < (srpe_pct * 0.5):
+            if srpe_pct > 0 and not pd.isna(wellness_pct) and wellness_pct < (srpe_pct * 0.5):
                 alerts.append(f"⚠️ {row['Atleta']} - wellness incompleto respecto a sesiones registradas")
 
     raw_df = dataset_frames.get("raw_df")

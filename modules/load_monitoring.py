@@ -125,6 +125,9 @@ ACWR_MIN_HISTORY_DAYS = ACWR_CHRONIC_DAYS
 # la carga reportada y no se emite.
 ACWR_MAX_MISSING_FRAC_CHRONIC = 0.30
 ACWR_MAX_MISSING_FRAC_ACUTE = 0.34
+# Un agudo (7 d) incompleto sesga el ACWR hacia abajo justo cuando se sube la
+# carga: el gate de 7 dias se mantiene y su texto dice que falta.
+ACUTE_INCOMPLETE_TEXT = "falta RPE en la última semana"
 # Monotonia (Foster) de una semana con sesiones sin reportar: la SD semanal
 # queda dominada por los ceros falsos, no por la variabilidad real.
 MONOTONY_MAX_MISSING_FRAC = 0.34
@@ -137,6 +140,7 @@ from modules.rpe_coverage import (  # noqa: E402 - la definicion de cobertura vi
     acwr_display_text,
     acwr_frame_week_coverage,
     coverage_from_acwr_frame,
+    inactive_text,
     rolling_coverage_counts,
 )
 
@@ -394,8 +398,8 @@ def acwr_unavailable_reason(row: pd.Series | None) -> str:
         missing = pd.to_numeric(pd.Series([row.get("Faltantes_7d")]), errors="coerce").iloc[0]
         sessions = pd.to_numeric(pd.Series([row.get("Sesiones_7d")]), errors="coerce").iloc[0]
         if pd.notna(missing) and pd.notna(sessions):
-            return f"{int(missing)} de {int(sessions)} sesiones de los últimos 7 días sin sRPE"
-        return "sesiones recientes sin sRPE"
+            return f"falta RPE en la última semana ({int(missing)} de {int(sessions)} sesiones sin registrar)"
+        return ACUTE_INCOMPLETE_TEXT
     if status == ACWR_STATUS_SHORT_HISTORY:
         days = pd.to_numeric(pd.Series([row.get("Dias_historial")]), errors="coerce").iloc[0]
         if pd.notna(days):
@@ -426,8 +430,19 @@ class AcwrReading:
     reference_date: pd.Timestamp
 
     @property
+    def inactive_text(self) -> str:
+        """"Sin entrenamientos desde dd/mm" si el ultimo dia entrenado tiene 14+ dias; si no, ""."""
+        return inactive_text(self.date, self.reference_date)
+
+    @property
     def forming(self) -> bool:
-        return bool(self.value is not None and self.coverage is not None and self.coverage.forming)
+        """Cronica en formacion; no aplica a un atleta que dejo de entrenar (la cronica decae)."""
+        return bool(
+            self.value is not None
+            and self.coverage is not None
+            and self.coverage.forming
+            and not self.inactive_text
+        )
 
     @property
     def formation_text(self) -> str:
@@ -443,6 +458,7 @@ class AcwrReading:
             stable_from=self.coverage.stable_from if self.coverage is not None else None,
             value_date=self.date,
             reference_date=self.reference_date,
+            last_session=self.date,
         )
 
 

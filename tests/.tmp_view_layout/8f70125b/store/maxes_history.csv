@@ -1,0 +1,401 @@
+Max ID,Athlete,Added Date,Exercise Name,Max Value
+500032,Ana Lopez,2026-08-12,Bench Press,85.4
+500240,Ana Lopez,2026-08-14,Barbell Row,62.4
+500144,Ana Lopez,2026-08-17,Nordic Curl,24.0
+500256,Ana Lopez,2026-08-18,Overhead Press,56.0
+500192,Ana Lopez,2026-08-19,Bench Press,82.0
+500176,Ana Lopez,2026-08-29,Romanian Deadlift,110.7
+500080,Ana Lopez,2026-08-30,Barbell Row,63.6
+500048,Ana Lopez,2026-09-11,Pull Up,23.1
+500352,Ana Lopez,2026-09-15,Bench Press,72.5
+500016,Ana Lopez,2026-09-21,Romanian Deadlift,115.5
+500208,Ana Lopez,2026-09-23,Pull Up,24.4
+500112,Ana Lopez,2026-09-24,Box Jump,22.6
+500384,Ana Lopez,2026-09-24,Bulgarian Split Squat,31.0
+500224,Ana Lopez,2026-10-01,Bulgarian Split Squat,31.2
+500336,Ana Lopez,2026-10-20,Romanian Deadlift,104.1
+500128,Ana Lopez,2026-10-30,Power Clean,79.8
+500304,Ana Lopez,2026-11-06,Nordic Curl,24.9
+500272,Ana Lopez,2026-11-08,Box Jump,21.2
+500288,Ana Lopez,2026-11-13,Power Clean,75.3
+500368,Ana Lopez,2026-11-13,Pull Up,22.3
+500096,Ana Lopez,2026-11-17,Overhead Press,46.0
+500000,Ana Lopez,2026-11-20,Back Squat,105.4
+500320,Ana Lopez,2026-12-03,Back Squat,118.0
+500160,Ana Lopez,2026-12-07,Back Squat,129.2
+500064,Ana Lopez,2026-12-09,Bulgarian Split Squat,30.4
+500049,Bruno Alvarez,2026-08-18,Pull Up,23.5
+500129,Bruno Alvarez,2026-08-19,Power Clean,67.6
+500065,Bruno Alvarez,2026-08-23,Bulgarian Split Squat,34.5
+500145,Bruno Alvarez,2026-08-30,Nordic Curl,23.3
+500097,Bruno Alvarez,2026-09-03,Overhead Press,48.8
+500305,Bruno Alvarez,2026-09-15,Nordic Curl,20.2
+500257,Bruno Alvarez,2026-09-20,Overhead Press,51.5
+500033,Bruno Alvarez,2026-09-21,Bench Press,70.7
+500225,Bruno Alvarez,2026-09-27,Bulgarian Split Squat,37.6
+500273,Bruno Alvarez,2026-10-16,Box Jump,25.1
+500193,Bruno Alvarez,2026-10-19,Bench Press,72.0
+500001,Bruno Alvarez,2026-10-20,Back Squat,103.0
+500385,Bruno Alvarez,2026-10-20,Bulgarian Split Squat,33.3
+500177,Bruno Alvarez,2026-10-21,Romanian Deadlift,104.7
+500369,Bruno Alvarez,2026-11-01,Pull Up,25.3
+500209,Bruno Alvarez,2026-11-03,Pull Up,25.5
+500241,Bruno Alvarez,2026-11-03,Barbell Row,68.4
+500017,Bruno Alvarez,2026-11-04,Romanian Deadlift,102.1
+500161,Bruno Alvarez,2026-11-04,Back Squat,122.0
+500289,Bruno Alvarez,2026-11-09,Power Clean,73.3
+500337,Bruno Alvarez,2026-11-10,Romanian Deadlift,90.6
+500081,Bruno Alvarez,2026-11-13,Barbell Row,77.5
+500113,Bruno Alvarez,2026-11-19,Box Jump,25.5
+500353,Bruno Alvarez,2026-11-19,Bench Press,71.8
+500321,Bruno Alvarez,2026-12-05,Back Squat,120.6
+500274,Carla Romero,2026-08-11,Box Jump,20.3
+500050,Carla Romero,2026-08-13,Pull Up,23.6
+500066,Carla Romero,2026-08-17,Bulgarian Split Squat,31.4
+500242,Carla Romero,2026-08-27,Barbell Row,68.1
+500098,Carla Romero,2026-08-28,Overhead Press,55.6
+500306,Carla Romero,2026-09-02,Nordic Curl,24.3
+500226,Carla Romero,2026-09-04,Bulgarian Split Squat,38.8
+500162,Carla Romero,2026-09-05,Back Squat,108.4
+500194,Carla Romero,2026-09-07,Bench Press,81.5
+500338,Carla Romero,2026-09-11,Romanian Deadlift,115.8
+500018,Carla Romero,2026-09-19,Romanian Deadlift,92.5
+500178,Carla Romero,2026-09-30,Romanian Deadlift,91.6
+500290,Carla Romero,2026-10-05,Power Clean,77.6
+500386,Carla Romero,2026-10-08,Bulgarian Split Squat,31.5
+500258,Carla Romero,2026-10-11,Overhead Press,55.0
+500034,Carla Romero,2026-10-19,Bench Press,75.9
+500002,Carla Romero,2026-10-26,Back Squat,105.6
+500082,Carla Romero,2026-10-30,Barbell Row,68.9
+500146,Carla Romero,2026-11-01,Nordic Curl,23.9
+500354,Carla Romero,2026-11-15,Bench Press,77.6
+500370,Carla Romero,2026-11-19,Pull Up,22.3
+500322,Carla Romero,2026-11-26,Back Squat,117.0
+500114,Carla Romero,2026-12-02,Box Jump,23.6
+500130,Carla Romero,2026-12-09,Power Clean,70.9
+500210,Carla Romero,2026-12-09,Pull Up,25.0
+500147,Diego Garcia,2026-08-11,Nordic Curl,20.5
+500355,Diego Garcia,2026-08-17,Bench Press,78.6
+500003,Diego Garcia,2026-08-19,Back Squat,114.7
+500163,Diego Garcia,2026-09-02,Back Squat,107.6
+500083,Diego Garcia,2026-09-03,Barbell Row,69.6
+500131,Diego Garcia,2026-09-09,Power Clean,74.6
+500115,Diego Garcia,2026-09-10,Box Jump,20.9
+500275,Diego Garcia,2026-09-19,Box Jump,23.6
+500291,Diego Garcia,2026-09-24,Power Clean,82.2
+500323,Diego Garcia,2026-09-26,Back Squat,128.3
+500035,Diego Garcia,2026-10-06,Bench Press,88.5
+500339,Diego Garcia,2026-10-09,Romanian Deadlift,94.3
+500307,Diego Garcia,2026-10-17,Nordic Curl,26.0
+500371,Diego Garcia,2026-10-22,Pull Up,23.9
+500067,Diego Garcia,2026-10-24,Bulgarian Split Squat,32.3
+500259,Diego Garcia,2026-11-02,Overhead Press,54.8
+500099,Diego Garcia,2026-11-06,Overhead Press,52.9
+500019,Diego Garcia,2026-11-09,Romanian Deadlift,91.8
+500051,Diego Garcia,2026-11-15,Pull Up,20.5
+500195,Diego Garcia,2026-11-20,Bench Press,76.8
+500179,Diego Garcia,2026-11-24,Romanian Deadlift,102.3
+500387,Diego Garcia,2026-11-28,Bulgarian Split Squat,36.8
+500243,Diego Garcia,2026-11-30,Barbell Row,66.0
+500227,Diego Garcia,2026-12-03,Bulgarian Split Squat,33.0
+500211,Diego Garcia,2026-12-06,Pull Up,25.1
+500004,Elena Ruiz,2026-08-11,Back Squat,104.6
+500308,Elena Ruiz,2026-08-12,Nordic Curl,21.2
+500180,Elena Ruiz,2026-08-14,Romanian Deadlift,91.1
+500260,Elena Ruiz,2026-08-15,Overhead Press,57.2
+500196,Elena Ruiz,2026-08-18,Bench Press,90.5
+500244,Elena Ruiz,2026-08-18,Barbell Row,67.0
+500276,Elena Ruiz,2026-08-19,Box Jump,23.6
+500148,Elena Ruiz,2026-08-27,Nordic Curl,25.3
+500388,Elena Ruiz,2026-09-01,Bulgarian Split Squat,36.6
+500372,Elena Ruiz,2026-09-13,Pull Up,22.4
+500068,Elena Ruiz,2026-09-17,Bulgarian Split Squat,37.1
+500100,Elena Ruiz,2026-09-21,Overhead Press,47.4
+500340,Elena Ruiz,2026-09-21,Romanian Deadlift,90.3
+500116,Elena Ruiz,2026-09-23,Box Jump,25.8
+500356,Elena Ruiz,2026-09-24,Bench Press,87.8
+500324,Elena Ruiz,2026-09-28,Back Squat,122.7
+500212,Elena Ruiz,2026-10-03,Pull Up,24.5
+500084,Elena Ruiz,2026-10-09,Barbell Row,64.8
+500164,Elena Ruiz,2026-11-01,Back Squat,108.9
+500132,Elena Ruiz,2026-11-04,Power Clean,72.0
+500052,Elena Ruiz,2026-11-08,Pull Up,25.3
+500036,Elena Ruiz,2026-11-16,Bench Press,90.6
+500228,Elena Ruiz,2026-11-18,Bulgarian Split Squat,32.1
+500020,Elena Ruiz,2026-11-23,Romanian Deadlift,112.7
+500292,Elena Ruiz,2026-11-30,Power Clean,78.0
+500069,Facundo Sosa,2026-08-11,Bulgarian Split Squat,35.7
+500245,Facundo Sosa,2026-08-12,Barbell Row,76.5
+500277,Facundo Sosa,2026-08-12,Box Jump,25.3
+500165,Facundo Sosa,2026-08-25,Back Squat,121.1
+500213,Facundo Sosa,2026-08-25,Pull Up,23.7
+500309,Facundo Sosa,2026-08-28,Nordic Curl,21.7
+500117,Facundo Sosa,2026-09-04,Box Jump,22.1
+500181,Facundo Sosa,2026-09-07,Romanian Deadlift,91.8
+500149,Facundo Sosa,2026-09-10,Nordic Curl,20.5
+500021,Facundo Sosa,2026-09-11,Romanian Deadlift,101.0
+500325,Facundo Sosa,2026-09-11,Back Squat,129.6
+500037,Facundo Sosa,2026-09-15,Bench Press,87.5
+500005,Facundo Sosa,2026-09-16,Back Squat,118.4
+500101,Facundo Sosa,2026-09-21,Overhead Press,51.8
+500133,Facundo Sosa,2026-09-23,Power Clean,74.8
+500389,Facundo Sosa,2026-09-24,Bulgarian Split Squat,38.5
+500197,Facundo Sosa,2026-10-06,Bench Press,88.0
+500053,Facundo Sosa,2026-10-13,Pull Up,23.9
+500341,Facundo Sosa,2026-10-25,Romanian Deadlift,99.3
+500357,Facundo Sosa,2026-10-29,Bench Press,70.1
+500373,Facundo Sosa,2026-11-08,Pull Up,21.9
+500293,Facundo Sosa,2026-11-19,Power Clean,84.0
+500229,Facundo Sosa,2026-11-25,Bulgarian Split Squat,32.4
+500261,Facundo Sosa,2026-12-05,Overhead Press,45.9
+500085,Facundo Sosa,2026-12-09,Barbell Row,61.7
+500342,Gina Perez,2026-08-17,Romanian Deadlift,112.0
+500326,Gina Perez,2026-08-21,Back Squat,108.2
+500038,Gina Perez,2026-08-22,Bench Press,90.7
+500134,Gina Perez,2026-08-22,Power Clean,82.7
+500102,Gina Perez,2026-08-26,Overhead Press,54.9
+500054,Gina Perez,2026-08-28,Pull Up,22.6
+500390,Gina Perez,2026-09-04,Bulgarian Split Squat,36.1
+500262,Gina Perez,2026-09-05,Overhead Press,57.5
+500070,Gina Perez,2026-09-07,Bulgarian Split Squat,37.0
+500022,Gina Perez,2026-09-24,Romanian Deadlift,116.0
+500230,Gina Perez,2026-09-24,Bulgarian Split Squat,31.6
+500150,Gina Perez,2026-09-25,Nordic Curl,25.5
+500310,Gina Perez,2026-10-01,Nordic Curl,24.9
+500166,Gina Perez,2026-10-08,Back Squat,128.3
+500214,Gina Perez,2026-10-11,Pull Up,24.5
+500118,Gina Perez,2026-10-15,Box Jump,20.6
+500246,Gina Perez,2026-10-16,Barbell Row,60.6
+500294,Gina Perez,2026-10-26,Power Clean,69.3
+500374,Gina Perez,2026-10-30,Pull Up,24.7
+500278,Gina Perez,2026-10-31,Box Jump,22.9
+500198,Gina Perez,2026-11-02,Bench Press,82.4
+500086,Gina Perez,2026-11-03,Barbell Row,62.2
+500358,Gina Perez,2026-11-20,Bench Press,86.1
+500182,Gina Perez,2026-12-01,Romanian Deadlift,93.3
+500006,Gina Perez,2026-12-08,Back Squat,110.2
+500279,Hugo Gomez,2026-08-17,Box Jump,20.3
+500247,Hugo Gomez,2026-08-20,Barbell Row,67.5
+500359,Hugo Gomez,2026-08-22,Bench Press,71.2
+500007,Hugo Gomez,2026-09-04,Back Squat,121.1
+500199,Hugo Gomez,2026-09-11,Bench Press,72.0
+500231,Hugo Gomez,2026-09-12,Bulgarian Split Squat,32.2
+500039,Hugo Gomez,2026-09-14,Bench Press,86.1
+500375,Hugo Gomez,2026-09-15,Pull Up,23.4
+500311,Hugo Gomez,2026-09-21,Nordic Curl,22.9
+500183,Hugo Gomez,2026-09-23,Romanian Deadlift,96.8
+500071,Hugo Gomez,2026-10-06,Bulgarian Split Squat,35.7
+500263,Hugo Gomez,2026-10-07,Overhead Press,52.6
+500103,Hugo Gomez,2026-10-19,Overhead Press,51.0
+500135,Hugo Gomez,2026-10-19,Power Clean,80.3
+500295,Hugo Gomez,2026-10-22,Power Clean,71.7
+500391,Hugo Gomez,2026-10-24,Bulgarian Split Squat,33.1
+500087,Hugo Gomez,2026-10-26,Barbell Row,65.5
+500167,Hugo Gomez,2026-11-03,Back Squat,110.5
+500055,Hugo Gomez,2026-11-04,Pull Up,25.2
+500215,Hugo Gomez,2026-11-09,Pull Up,24.0
+500151,Hugo Gomez,2026-11-12,Nordic Curl,22.0
+500119,Hugo Gomez,2026-11-13,Box Jump,21.3
+500023,Hugo Gomez,2026-11-20,Romanian Deadlift,112.8
+500327,Hugo Gomez,2026-11-24,Back Squat,111.4
+500343,Hugo Gomez,2026-11-29,Romanian Deadlift,107.4
+500360,Ines Torres,2026-08-13,Bench Press,74.6
+500072,Ines Torres,2026-08-21,Bulgarian Split Squat,33.3
+500248,Ines Torres,2026-08-25,Barbell Row,74.0
+500040,Ines Torres,2026-08-28,Bench Press,88.2
+500376,Ines Torres,2026-08-28,Pull Up,20.0
+500056,Ines Torres,2026-08-29,Pull Up,22.6
+500264,Ines Torres,2026-09-04,Overhead Press,48.8
+500296,Ines Torres,2026-09-07,Power Clean,77.4
+500104,Ines Torres,2026-09-08,Overhead Press,49.4
+500136,Ines Torres,2026-09-12,Power Clean,82.2
+500344,Ines Torres,2026-09-13,Romanian Deadlift,106.5
+500184,Ines Torres,2026-09-14,Romanian Deadlift,105.6
+500392,Ines Torres,2026-09-23,Bulgarian Split Squat,37.4
+500200,Ines Torres,2026-10-07,Bench Press,85.9
+500328,Ines Torres,2026-10-09,Back Squat,121.7
+500280,Ines Torres,2026-10-12,Box Jump,21.2
+500120,Ines Torres,2026-10-20,Box Jump,22.2
+500216,Ines Torres,2026-10-25,Pull Up,23.1
+500312,Ines Torres,2026-10-27,Nordic Curl,20.5
+500152,Ines Torres,2026-11-02,Nordic Curl,25.6
+500232,Ines Torres,2026-11-11,Bulgarian Split Squat,37.6
+500168,Ines Torres,2026-11-13,Back Squat,116.1
+500024,Ines Torres,2026-11-19,Romanian Deadlift,111.6
+500008,Ines Torres,2026-12-02,Back Squat,128.4
+500088,Ines Torres,2026-12-05,Barbell Row,70.7
+500073,Juan Diaz,2026-08-13,Bulgarian Split Squat,30.7
+500329,Juan Diaz,2026-08-14,Back Squat,127.1
+500249,Juan Diaz,2026-08-24,Barbell Row,67.4
+500377,Juan Diaz,2026-08-25,Pull Up,25.0
+500393,Juan Diaz,2026-08-31,Bulgarian Split Squat,30.1
+500105,Juan Diaz,2026-09-04,Overhead Press,49.8
+500025,Juan Diaz,2026-09-17,Romanian Deadlift,92.3
+500089,Juan Diaz,2026-09-29,Barbell Row,72.6
+500121,Juan Diaz,2026-10-02,Box Jump,22.4
+500313,Juan Diaz,2026-10-02,Nordic Curl,23.6
+500281,Juan Diaz,2026-10-04,Box Jump,22.1
+500297,Juan Diaz,2026-10-06,Power Clean,68.4
+500217,Juan Diaz,2026-10-07,Pull Up,20.2
+500265,Juan Diaz,2026-10-14,Overhead Press,56.6
+500009,Juan Diaz,2026-10-16,Back Squat,125.5
+500057,Juan Diaz,2026-10-31,Pull Up,23.4
+500345,Juan Diaz,2026-11-11,Romanian Deadlift,107.5
+500169,Juan Diaz,2026-11-23,Back Squat,118.1
+500233,Juan Diaz,2026-11-23,Bulgarian Split Squat,38.5
+500201,Juan Diaz,2026-11-24,Bench Press,83.7
+500361,Juan Diaz,2026-11-24,Bench Press,76.8
+500041,Juan Diaz,2026-11-30,Bench Press,76.1
+500137,Juan Diaz,2026-12-06,Power Clean,81.1
+500153,Juan Diaz,2026-12-07,Nordic Curl,21.6
+500185,Juan Diaz,2026-12-08,Romanian Deadlift,91.1
+500186,Karen Lopez,2026-08-15,Romanian Deadlift,97.2
+500042,Karen Lopez,2026-08-30,Bench Press,81.4
+500170,Karen Lopez,2026-09-03,Back Squat,115.7
+500250,Karen Lopez,2026-09-03,Barbell Row,72.9
+500058,Karen Lopez,2026-09-04,Pull Up,22.9
+500154,Karen Lopez,2026-09-04,Nordic Curl,25.9
+500346,Karen Lopez,2026-09-04,Romanian Deadlift,110.7
+500282,Karen Lopez,2026-09-07,Box Jump,24.4
+500298,Karen Lopez,2026-09-10,Power Clean,68.1
+500362,Karen Lopez,2026-09-16,Bench Press,74.5
+500090,Karen Lopez,2026-09-20,Barbell Row,60.2
+500394,Karen Lopez,2026-09-21,Bulgarian Split Squat,32.1
+500314,Karen Lopez,2026-09-29,Nordic Curl,25.7
+500202,Karen Lopez,2026-10-02,Bench Press,82.0
+500378,Karen Lopez,2026-10-08,Pull Up,21.7
+500010,Karen Lopez,2026-10-10,Back Squat,104.1
+500266,Karen Lopez,2026-10-20,Overhead Press,54.3
+500026,Karen Lopez,2026-10-21,Romanian Deadlift,114.6
+500138,Karen Lopez,2026-10-30,Power Clean,79.2
+500218,Karen Lopez,2026-10-30,Pull Up,22.5
+500330,Karen Lopez,2026-10-30,Back Squat,102.7
+500074,Karen Lopez,2026-11-06,Bulgarian Split Squat,37.6
+500106,Karen Lopez,2026-11-07,Overhead Press,50.9
+500234,Karen Lopez,2026-11-08,Bulgarian Split Squat,34.7
+500122,Karen Lopez,2026-11-10,Box Jump,22.3
+500251,Lucas Alvarez,2026-08-17,Barbell Row,76.4
+500347,Lucas Alvarez,2026-08-23,Romanian Deadlift,114.9
+500091,Lucas Alvarez,2026-08-26,Barbell Row,69.8
+500155,Lucas Alvarez,2026-08-27,Nordic Curl,22.5
+500107,Lucas Alvarez,2026-09-11,Overhead Press,50.2
+500171,Lucas Alvarez,2026-09-13,Back Squat,106.9
+500139,Lucas Alvarez,2026-09-14,Power Clean,75.5
+500331,Lucas Alvarez,2026-09-15,Back Squat,129.5
+500379,Lucas Alvarez,2026-09-15,Pull Up,21.8
+500075,Lucas Alvarez,2026-09-19,Bulgarian Split Squat,33.3
+500059,Lucas Alvarez,2026-09-20,Pull Up,21.9
+500219,Lucas Alvarez,2026-10-09,Pull Up,21.0
+500027,Lucas Alvarez,2026-10-13,Romanian Deadlift,92.2
+500299,Lucas Alvarez,2026-10-13,Power Clean,67.1
+500235,Lucas Alvarez,2026-10-24,Bulgarian Split Squat,36.9
+500395,Lucas Alvarez,2026-10-27,Bulgarian Split Squat,31.3
+500363,Lucas Alvarez,2026-11-04,Bench Press,75.4
+500011,Lucas Alvarez,2026-11-09,Back Squat,117.0
+500123,Lucas Alvarez,2026-11-09,Box Jump,24.6
+500315,Lucas Alvarez,2026-11-13,Nordic Curl,23.0
+500203,Lucas Alvarez,2026-11-19,Bench Press,83.3
+500043,Lucas Alvarez,2026-11-24,Bench Press,85.3
+500283,Lucas Alvarez,2026-12-02,Box Jump,23.7
+500187,Lucas Alvarez,2026-12-08,Romanian Deadlift,108.3
+500267,Lucas Alvarez,2026-12-09,Overhead Press,53.7
+500284,Maria Romero,2026-08-16,Box Jump,25.5
+500076,Maria Romero,2026-08-17,Bulgarian Split Squat,36.9
+500316,Maria Romero,2026-08-27,Nordic Curl,20.7
+500396,Maria Romero,2026-09-03,Bulgarian Split Squat,35.0
+500028,Maria Romero,2026-09-05,Romanian Deadlift,97.1
+500380,Maria Romero,2026-09-06,Pull Up,25.0
+500188,Maria Romero,2026-09-14,Romanian Deadlift,111.3
+500060,Maria Romero,2026-09-15,Pull Up,23.8
+500252,Maria Romero,2026-09-16,Barbell Row,61.2
+500300,Maria Romero,2026-09-17,Power Clean,78.2
+500172,Maria Romero,2026-09-21,Back Squat,106.1
+500348,Maria Romero,2026-09-25,Romanian Deadlift,112.1
+500220,Maria Romero,2026-10-04,Pull Up,25.8
+500236,Maria Romero,2026-10-04,Bulgarian Split Squat,30.6
+500124,Maria Romero,2026-10-15,Box Jump,25.1
+500092,Maria Romero,2026-10-25,Barbell Row,63.6
+500332,Maria Romero,2026-10-27,Back Squat,122.8
+500108,Maria Romero,2026-11-03,Overhead Press,47.6
+500268,Maria Romero,2026-11-12,Overhead Press,56.7
+500204,Maria Romero,2026-11-13,Bench Press,82.0
+500012,Maria Romero,2026-11-14,Back Squat,114.9
+500156,Maria Romero,2026-11-14,Nordic Curl,25.5
+500364,Maria Romero,2026-11-23,Bench Press,86.7
+500044,Maria Romero,2026-12-06,Bench Press,86.5
+500140,Maria Romero,2026-12-06,Power Clean,81.6
+500333,Nicolas Garcia,2026-08-27,Back Squat,109.8
+500285,Nicolas Garcia,2026-09-01,Box Jump,22.2
+500093,Nicolas Garcia,2026-09-05,Barbell Row,77.2
+500157,Nicolas Garcia,2026-09-05,Nordic Curl,22.3
+500029,Nicolas Garcia,2026-09-06,Romanian Deadlift,108.4
+500125,Nicolas Garcia,2026-09-09,Box Jump,22.8
+500013,Nicolas Garcia,2026-09-13,Back Squat,101.1
+500365,Nicolas Garcia,2026-09-13,Bench Press,71.4
+500397,Nicolas Garcia,2026-09-19,Bulgarian Split Squat,32.4
+500189,Nicolas Garcia,2026-09-23,Romanian Deadlift,98.1
+500237,Nicolas Garcia,2026-09-27,Bulgarian Split Squat,36.4
+500205,Nicolas Garcia,2026-09-30,Bench Press,80.8
+500141,Nicolas Garcia,2026-10-04,Power Clean,66.8
+500253,Nicolas Garcia,2026-10-19,Barbell Row,73.5
+500269,Nicolas Garcia,2026-10-22,Overhead Press,53.8
+500301,Nicolas Garcia,2026-10-22,Power Clean,75.1
+500381,Nicolas Garcia,2026-11-01,Pull Up,20.4
+500109,Nicolas Garcia,2026-11-05,Overhead Press,54.9
+500221,Nicolas Garcia,2026-11-11,Pull Up,20.4
+500349,Nicolas Garcia,2026-11-11,Romanian Deadlift,113.7
+500061,Nicolas Garcia,2026-11-12,Pull Up,21.7
+500077,Nicolas Garcia,2026-11-21,Bulgarian Split Squat,34.3
+500173,Nicolas Garcia,2026-11-22,Back Squat,108.2
+500045,Nicolas Garcia,2026-11-26,Bench Press,72.0
+500317,Nicolas Garcia,2026-12-07,Nordic Curl,24.2
+500062,Olga Ruiz,2026-08-16,Pull Up,20.1
+500142,Olga Ruiz,2026-08-31,Power Clean,72.1
+500286,Olga Ruiz,2026-09-07,Box Jump,25.6
+500174,Olga Ruiz,2026-09-11,Back Squat,120.3
+500158,Olga Ruiz,2026-09-21,Nordic Curl,25.4
+500366,Olga Ruiz,2026-09-22,Bench Press,72.4
+500398,Olga Ruiz,2026-10-01,Bulgarian Split Squat,31.6
+500110,Olga Ruiz,2026-10-02,Overhead Press,45.8
+500302,Olga Ruiz,2026-10-04,Power Clean,67.1
+500222,Olga Ruiz,2026-10-09,Pull Up,21.0
+500046,Olga Ruiz,2026-10-12,Bench Press,71.0
+500238,Olga Ruiz,2026-10-19,Bulgarian Split Squat,34.3
+500270,Olga Ruiz,2026-10-29,Overhead Press,51.0
+500190,Olga Ruiz,2026-11-10,Romanian Deadlift,98.1
+500350,Olga Ruiz,2026-11-11,Romanian Deadlift,103.4
+500318,Olga Ruiz,2026-11-12,Nordic Curl,22.1
+500094,Olga Ruiz,2026-11-19,Barbell Row,61.7
+500078,Olga Ruiz,2026-11-23,Bulgarian Split Squat,30.5
+500206,Olga Ruiz,2026-11-24,Bench Press,87.7
+500014,Olga Ruiz,2026-11-26,Back Squat,127.1
+500126,Olga Ruiz,2026-11-27,Box Jump,20.8
+500334,Olga Ruiz,2026-11-28,Back Squat,125.3
+500030,Olga Ruiz,2026-12-01,Romanian Deadlift,108.9
+500254,Olga Ruiz,2026-12-02,Barbell Row,65.5
+500382,Olga Ruiz,2026-12-08,Pull Up,26.0
+500143,Pablo Sosa,2026-08-12,Power Clean,75.6
+500127,Pablo Sosa,2026-08-13,Box Jump,21.9
+500335,Pablo Sosa,2026-08-14,Back Squat,111.1
+500111,Pablo Sosa,2026-08-24,Overhead Press,51.4
+500383,Pablo Sosa,2026-08-27,Pull Up,24.9
+500047,Pablo Sosa,2026-09-06,Bench Press,80.3
+500351,Pablo Sosa,2026-09-13,Romanian Deadlift,115.4
+500015,Pablo Sosa,2026-09-16,Back Squat,108.1
+500191,Pablo Sosa,2026-09-16,Romanian Deadlift,106.7
+500239,Pablo Sosa,2026-09-17,Bulgarian Split Squat,34.1
+500031,Pablo Sosa,2026-09-26,Romanian Deadlift,106.0
+500079,Pablo Sosa,2026-10-02,Bulgarian Split Squat,36.8
+500063,Pablo Sosa,2026-10-06,Pull Up,22.8
+500207,Pablo Sosa,2026-10-09,Bench Press,71.4
+500095,Pablo Sosa,2026-10-22,Barbell Row,76.8
+500223,Pablo Sosa,2026-10-23,Pull Up,25.7
+500271,Pablo Sosa,2026-11-01,Overhead Press,50.9
+500175,Pablo Sosa,2026-11-05,Back Squat,129.2
+500159,Pablo Sosa,2026-11-06,Nordic Curl,25.9
+500367,Pablo Sosa,2026-11-12,Bench Press,87.5
+500399,Pablo Sosa,2026-11-17,Bulgarian Split Squat,30.5
+500319,Pablo Sosa,2026-11-23,Nordic Curl,23.6
+500255,Pablo Sosa,2026-11-25,Barbell Row,72.3
+500303,Pablo Sosa,2026-12-02,Power Clean,76.8
+500287,Pablo Sosa,2026-12-08,Box Jump,21.6

@@ -32,7 +32,7 @@ from modules.data_loader import (
     raw_session_date_column,
 )
 from modules.app_version import app_version
-from modules.data_quality import SRPE_COVERAGE_RED_PCT, compute_data_quality_report
+from modules.data_quality import compute_data_quality_report
 from modules.evaluation_rules import (
     IMTP_NO_RISE_FLAG,
     IMTP_NO_RISE_LABEL,
@@ -55,7 +55,9 @@ from modules.rpe_coverage import (
     coverage_by_athlete,
     RpeCoverage,
     coverage_from_acwr_frame,
+    RegistrationCoverage,
     register_rpe_text,
+    registration_by_athlete,
     week_gate_text,
 )
 from modules.load_monitoring import (
@@ -1119,18 +1121,6 @@ def _readiness_payload(quality_report: dict[str, object]) -> dict[str, object]:
     }
 
 
-def _quality_athlete_row(quality_report: dict[str, object], athlete: str) -> pd.Series | None:
-    athlete_summary = quality_report.get("athlete_summary", pd.DataFrame())
-    if athlete_summary is None or athlete_summary.empty or "Atleta" not in athlete_summary.columns:
-        return None
-    subset = athlete_summary[athlete_summary["Atleta"].astype(str).str.strip() == athlete]
-    if subset.empty:
-        return None
-    return subset.iloc[0]
-
-
-PROFESSIONAL_ACWR_GATED_ZONE_TEXT = "Sin zona (registro insuficiente)"
-PROFESSIONAL_ACWR_NOT_EVALUABLE_ZONE_TEXT = "Sin zona (cobertura insuficiente)"
 PROFESSIONAL_WEEKLY_CHANGE_BLOCKED_TEXT = "No comparable (sesiones sin sRPE o semana previa sin registro)"
 
 
@@ -1180,26 +1170,16 @@ def _load_evaluability(
 ) -> tuple[bool, str]:
     """(evaluable, motivo) de la carga interna para frases de estabilidad/tolerancia.
 
-    No evaluable si la cobertura del atleta (semaforo de data_quality) no es
-    verde o si ACWR, monotonia y strain son todos no calculables. En ese caso
-    ningun reporte puede afirmar estabilidad, zona util ni tolerancia: con
-    huecos de registro la carga observada depende de los huecos, no del
-    entrenamiento.
+    La deciden SOLO el RPE de 28 dias (`rpe_coverage`, >= 70% de las
+    sesiones) y el gate unico del ACWR (via `_load_indices_calculable`). El
+    bienestar nunca bloquea la carga: son senales distintas. No evaluable si
+    el RPE de 28 dias no llega al 70% o si ACWR, monotonia y strain son todos
+    no calculables: con huecos de registro la carga observada depende de los
+    huecos, no del entrenamiento.
     """
-    try:
-        row = _quality_athlete_row(_report_quality_report(state), athlete)
-    except Exception:
-        row = None
-    if row is not None:
-        light = str(row.get("Semaforo") or "")
-        if "Verde" not in light:
-            color = "roja" if "Rojo" in light else "amarilla"
-            pct = _coerce_float(row.get("% cobertura sRPE"))
-            basis = "de las sesiones" if str(row.get("Base cobertura sRPE") or "") == "sesiones" else "de los días"
-            detail = f"cobertura {color}"
-            if pct is not None:
-                detail += f": sRPE en {pct:.0f}% {basis}"
-            return False, detail
+    registration = athlete_registration_coverage(state, athlete)
+    if registration is not None and not registration.meets:
+        return False, registration_gate_detail(registration)
     try:
         indices = _load_indices_calculable(state, athlete, internal_load)
     except Exception:
@@ -1294,6 +1274,33 @@ def _zone_not_evaluable(zone_text: object) -> bool:
     return _professional_normalized_text(str(zone_text or "")) == _professional_normalized_text(LOAD_ZONE_NOT_EVALUABLE)
 
 
+def athlete_registration(
+    state: dict[str, pd.DataFrame | None],
+    athlete: str,
+    reference_date: object | None = None,
+) -> RegistrationCoverage | None:
+    """RPE y bienestar de 28 dias del atleta (`rpe_coverage.registration_by_athlete`).
+
+    La misma funcion que el KPI de registro de Hoy, la pag. 2, el ejecutivo,
+    el anexo, el Recorrido y la vista Datos. None si el atleta no tiene
+    sesiones en Raw Workouts (sin denominador).
+    """
+    from modules.derived_cache import cached_call
+    from modules.load_monitoring import athlete_match_key
+
+    # La fecha del reporte (hoy del PDF): la misma que la pag. 2 y el anexo.
+    reference = pd.Timestamp(reference_date if reference_date is not None else _professional_report_today()).normalize()
+    registrations = cached_call(
+        "registration_by_athlete",
+        registration_by_athlete,
+        _individual_raw_history(state),
+        _individual_history_frame(state, "rpe_history_df", "rpe_df"),
+        _individual_history_frame(state, "wellness_history_df", "wellness_df"),
+        reference,
+    )
+    return registrations.get(athlete_match_key(athlete))
+
+
 def athlete_registration_coverage(
     state: dict[str, pd.DataFrame | None],
     athlete: str,
@@ -1303,18 +1310,18 @@ def athlete_registration_coverage(
 
     None si el atleta no tiene sesiones en Raw Workouts (sin denominador).
     """
-    from modules.derived_cache import cached_call
-    from modules.load_monitoring import athlete_match_key
+    registration = athlete_registration(state, athlete, reference_date)
+    return registration.rpe if registration is not None else None
 
-    reference = pd.Timestamp(reference_date if reference_date is not None else app_now()).normalize()
-    coverages = cached_call(
-        "coverage_by_athlete",
-        coverage_by_athlete,
-        _individual_raw_history(state),
-        _individual_history_frame(state, "rpe_history_df", "rpe_df"),
-        reference,
+
+def registration_gate_detail(coverage: RpeCoverage) -> str:
+    """Por que la carga no se lee: RPE de 28 dias por debajo del 70%."""
+    if coverage.pct is None:
+        return "sin sesiones en los últimos 28 días"
+    return (
+        f"RPE en {coverage.pct:.0f}% de las sesiones de 28 días "
+        f"({coverage.logged}/{coverage.sessions}), mínimo {COVERAGE_MIN * 100:.0f}%"
     )
-    return coverages.get(athlete_match_key(athlete))
 
 
 def _athlete_acwr_reading(
@@ -1335,6 +1342,12 @@ def _athlete_acwr_reading(
 def _athlete_acwr_coverage(state: dict[str, pd.DataFrame | None], athlete: str) -> RpeCoverage | None:
     """Cobertura de sRPE del atleta a la fecha del ACWR que se muestra (la misma que lo gatea)."""
     return _athlete_acwr_reading(state, athlete).coverage
+
+
+def _acwr_labeled(text: object) -> str:
+    """"ACWR 1.14" o, si el texto ya lo nombra ("ACWR al 20/11: 1.14"), tal cual."""
+    value = str(text or "").strip()
+    return value if value.startswith("ACWR") else f"ACWR {value}"
 
 
 def _professional_load_quality_gate(state: dict[str, pd.DataFrame | None], athlete: str) -> tuple[bool, str]:
@@ -1955,43 +1968,6 @@ def build_executive_summary_df(
     return summary_df
 
 
-def _quality_detail_text(athlete_quality: pd.Series | None) -> str | None:
-    if athlete_quality is None:
-        return None
-    srpe_cov = _coerce_float(athlete_quality.get("% cobertura sRPE"))
-    wellness_cov = _coerce_float(athlete_quality.get("% cobertura Wellness"))
-
-    def coverage_text(label: str, value: float | None) -> str | None:
-        if value is None:
-            return None
-        display_value = min(float(value), 100.0)
-        suffix = " (registros adicionales)" if float(value) > 100.0 else ""
-        return f"{label} {_display_metric(display_value, digits=0, suffix='%')}{suffix}"
-
-    srpe_text = coverage_text("sRPE", srpe_cov)
-    if srpe_text:
-        # La base cambia segun haya Raw Workouts del atleta: sin rotularla,
-        # "17%" de dias calendario y "17%" de sesiones se leen igual.
-        if str(athlete_quality.get("Base cobertura sRPE") or "") == "sesiones":
-            sessions = _coerce_float(athlete_quality.get("Sesiones realizadas"))
-            srpe_days = _coerce_float(athlete_quality.get("Dias con sRPE"))
-            if sessions is not None and srpe_days is not None:
-                srpe_text = f"{srpe_text} de sesiones ({int(srpe_days)}/{int(sessions)})"
-            else:
-                srpe_text = f"{srpe_text} de sesiones"
-        else:
-            srpe_text = f"{srpe_text} de días (sin registro de sesiones)"
-    parts = _compact_lines(
-        [
-            srpe_text,
-            # "Wellness" aca es dias-con-wellness / dias-con-sRPE, no dias-con-wellness
-            # / ventana. Rotulado explicito para no leerlo como cobertura de ventana.
-            coverage_text("Wellness/sRPE", wellness_cov),
-        ]
-    )
-    return " | ".join(parts) if parts else None
-
-
 def _latest_eval_summary(summary_df: pd.DataFrame) -> tuple[str, str]:
     if summary_df.empty or "Fecha evaluación" not in summary_df.columns:
         return "Pendiente", "Sin evaluación útil dentro de la ventana visible."
@@ -2292,15 +2268,9 @@ def build_report_executive_sheet(
         current_wellness = _current_week_slice(weekly_summaries.get("weekly_wellness"), effective_athlete)
         load_row = current_load.tail(1).iloc[0] if not current_load.empty else pd.Series(dtype=object)
         wellness_row = current_wellness.tail(1).iloc[0] if not current_wellness.empty else pd.Series(dtype=object)
-        athlete_quality = _quality_athlete_row(quality_report, effective_athlete)
-        quality_detail = _quality_detail_text(athlete_quality)
-        if athlete_quality is not None:
-            add_row(
-                "Calidad de datos",
-                "Cobertura del atleta",
-                athlete_quality.get("Semaforo", "Sin dato"),
-                quality_detail or "Sin cobertura reciente para resumir.",
-            )
+        registration = athlete_registration(state, effective_athlete)
+        if registration is not None:
+            add_row("Calidad de datos", "Registro del atleta (28 d)", registration.rpe_text, registration.wellness_text)
 
         weekly_value = _display_metric(load_row.get("weekly_sRPE"), digits=0)
         executive_acwr = professional_acwr_reading(state, effective_athlete)
@@ -4434,8 +4404,8 @@ def generate_module_insights(
             alerts[0] if alerts else "La base actual ya permite una lectura integrada de carga, bienestar y rendimiento.",
         ]
     else:
-        athlete_quality = _quality_athlete_row(quality_report, effective_athlete)
-        quality_text = _quality_detail_text(athlete_quality)
+        insight_registration = athlete_registration(state, effective_athlete)
+        quality_text = insight_registration.text if insight_registration is not None else None
         insight_acwr = professional_acwr_reading(state, effective_athlete)
         weekly_parts = _compact_lines(
             [
@@ -8959,7 +8929,6 @@ def _build_professional_load_tolerance_payload(
     acwr_row = _latest_acwr_row(state, athlete)
     mono_row = _latest_mono_row(state, athlete)
     acwr_value = _coerce_float(acwr_row.get("ACWR_EWMA")) if acwr_row is not None else None
-    acwr_zone = safe_value(acwr_row.get("Zona")) if acwr_row is not None else PDF_MISSING_TEXT
     monotony_value = _coerce_float(mono_row.get("Monotonia")) if mono_row is not None else None
     strain_value = _coerce_float(mono_row.get("Strain")) if mono_row is not None else None
     weekly_total = _coerce_float(internal_load.get("last_week_total"))
@@ -9076,17 +9045,9 @@ def _build_professional_load_tolerance_payload(
             if registration is not None and registration.pct is not None
             else PDF_MISSING_TEXT,
         ),
+        # Sin fila "Zona ACWR": por diseno el ACWR no tiene zonas ni semaforo
+        # (Impellizzeri et al. 2020, IJSPP 15:907).
         ("ACWR EWMA", str(acwr_reading["text"])),
-        (
-            "Zona ACWR",
-            PROFESSIONAL_ACWR_GATED_ZONE_TEXT
-            if acwr_gated
-            else (
-                PROFESSIONAL_ACWR_NOT_EVALUABLE_ZONE_TEXT
-                if not load_evaluable and acwr_zone != PDF_MISSING_TEXT
-                else acwr_zone
-            ),
-        ),
         ("Monotonía", monotony_gate_text if monotony_gated else _professional_number_text(monotony_value, digits=2)),
         ("Strain", monotony_gate_text if monotony_gated else _professional_number_text(strain_value, digits=0)),
     ]
@@ -9444,17 +9405,12 @@ def _professional_data_confidence_label(
     return "Baja"
 
 
-def _athlete_coverage_light(state: dict[str, pd.DataFrame | None], athlete: str) -> tuple[str | None, float | None]:
-    """("verde"|"amarilla"|"roja", % sRPE) del semaforo de data_quality, o (None, None)."""
-    try:
-        row = _quality_athlete_row(_report_quality_report(state), athlete)
-    except Exception:
-        return None, None
-    if row is None:
-        return None, None
-    light = str(row.get("Semaforo") or "")
-    color = "verde" if "Verde" in light else "roja" if "Rojo" in light else "amarilla" if "Amarillo" in light else None
-    return color, _coerce_float(row.get("% cobertura sRPE"))
+def _athlete_rpe_short(state: dict[str, pd.DataFrame | None], athlete: str) -> RpeCoverage | None:
+    """Cobertura de RPE de 28 dias si NO llega al 70% (la que bloquea la carga); None si llega o no hay sesiones."""
+    registration = athlete_registration_coverage(state, athlete)
+    if registration is None or registration.meets:
+        return None
+    return registration
 
 
 def _professional_confidence_reasons(
@@ -9471,10 +9427,9 @@ def _professional_confidence_reasons(
         reasons.append("sin evaluaciones físicas")
     elif evaluation == "partial":
         reasons.append("evaluaciones físicas incompletas")
-    color, pct = _athlete_coverage_light(state, athlete)
-    if color in {"amarilla", "roja"}:
-        detail = f" (sRPE {pct:.0f}%)" if pct is not None else ""
-        reasons.append(f"cobertura {color}{detail}")
+    short = _athlete_rpe_short(state, athlete)
+    if short is not None:
+        reasons.append(registration_gate_detail(short))
     if str(training_context.get("state") or "") not in {"available", ""}:
         reasons.append("registro de entrenamiento incompleto")
     wellness_state = str(wellness_payload.get("state") or "")
@@ -9504,7 +9459,13 @@ def _professional_decision_practical_lines(
     eval_available = _row_has_eval_data(row)
     has_evaluation_reference = eval_available or bool(feedback) or str(evaluation_state).strip().lower() in {"available", "partial"}
     profile = context["profile_norm"]
-    load_phrase = context["load_phrase"]
+    # Profe: el ACWR del gate unico, sin zona (el ACWR no tiene zonas,
+    # Impellizzeri et al. 2020), y nada si la carga no es evaluable.
+    decision_acwr = professional_acwr_reading(state, athlete)
+    load_phrase = ""
+    if load_payload.get("load_evaluable") is not False and decision_acwr["value"] is not None:
+        display = str(decision_acwr["display"])
+        load_phrase = display if display.startswith("ACWR") else f"ACWR EWMA {display}"
     low_label = _professional_strip_terminal_period(feedback.get("low", ""))
     low_norm = _professional_normalized_text(low_label)
     has_clear_strength = _professional_has_clear_dominant_variable(feedback)
@@ -9686,23 +9647,18 @@ def _build_professional_integrated_decision_payload(
         # Un "No calculable (...)" en la tabla no es un dato de carga: no debe
         # entrar a frases del tipo "el contexto acompaña una lectura utilizable".
         text = str(value or "")
-        if text.startswith("No calculable") or text in {
-            PROFESSIONAL_ACWR_GATED_ZONE_TEXT,
-            PROFESSIONAL_ACWR_NOT_EVALUABLE_ZONE_TEXT,
-        }:
+        if text.startswith("No calculable"):
             return ""
         return text
 
-    zone_text = _usable_load_value(load_rows.get("Zona ACWR", ""))
     acwr_text = _usable_load_value(load_rows.get("ACWR EWMA", ""))
     monotony_text = _usable_load_value(load_rows.get("Monotonía", ""))
     if load_payload.get("load_evaluable") is False:
         # Carga no evaluable: no puede sostener frases de contexto favorable.
-        zone_text = acwr_text = monotony_text = ""
+        acwr_text = monotony_text = ""
     load_fact = _professional_join_labels(
         [
-            f"ACWR {acwr_text}" if _has_text(acwr_text) else "",
-            f"zona {zone_text}" if _has_text(zone_text) else "",
+            _acwr_labeled(acwr_text) if _has_text(acwr_text) else "",
             f"monotonía {monotony_text}" if _has_text(monotony_text) else "",
         ],
         fallback="",
@@ -9996,19 +9952,11 @@ def _build_professional_executive_payload(
     training_context: dict[str, object],
     integrated_payload: dict[str, object],
 ) -> dict[str, object]:
-    quality_report = _report_quality_report(state)
-    athlete_quality = _quality_athlete_row(quality_report, athlete)
-    quality_detail = _quality_detail_text(athlete_quality)
-    coverage_parts = []
-    if athlete_quality is not None:
-        # "Semaforo" trae un emoji (🔴/🟡/🟢) pensado para Streamlit; la fuente
-        # Type1 del PDF no tiene esos glifos y los renderiza como un cuadrado
-        # negro solido (auditoria externa, oct/2026). Se muestra solo la
-        # palabra para no perder el semaforo en un glifo roto.
-        semaforo_text = re.sub(r"[^\x00-\x7F]+\s*", "", safe_value(athlete_quality.get("Semaforo"))).strip()
-        coverage_parts.append(f"Cobertura: {semaforo_text or safe_value(athlete_quality.get('Semaforo'))}")
-    if quality_detail:
-        coverage_parts.append(quality_detail)
+    # RPE y bienestar: dos datos separados, rotulados, de la misma funcion y
+    # ventana (28 d) que la pag. 2. Sin semaforo combinado: el bienestar no
+    # decide la carga.
+    registration = athlete_registration(state, athlete)
+    coverage_parts = [registration.rpe_text, registration.wellness_text] if registration is not None else []
     if not coverage_parts:
         coverage_parts.append(f"Evaluaciones: {_professional_status_label(evaluation_state)}")
         coverage_parts.append(f"Entrenamiento: {_professional_status_label(training_context.get('state'))}")
@@ -10053,9 +10001,7 @@ def _build_professional_executive_payload(
     elif load_rows:
         load_parts = []
         if _has_text(load_rows.get("ACWR EWMA")):
-            load_parts.append(f"ACWR {load_rows['ACWR EWMA']}")
-        if _has_text(load_rows.get("Zona ACWR")):
-            load_parts.append(f"zona {load_rows['Zona ACWR']}")
+            load_parts.append(_acwr_labeled(load_rows["ACWR EWMA"]))
         if _has_text(load_rows.get("Monotonía")):
             load_parts.append(f"Monotonía {load_rows['Monotonía']}")
         if load_parts:
@@ -10122,7 +10068,7 @@ def _build_professional_executive_payload(
         "athlete": athlete,
         "date": f"{app_now():%d/%m/%Y}",
         "period": _professional_period_label(state, athlete),
-        "coverage": " | ".join(coverage_parts),
+        "coverage": " · ".join(coverage_parts),
         "confidence": confidence,
         "confidence_detail": confidence_detail,
         "signals": list(dict.fromkeys([signal for signal in signals if _has_text(signal)]))[:5],

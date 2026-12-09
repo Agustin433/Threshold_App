@@ -15,10 +15,11 @@ Atletas (sinteticos, los de tests/test_athlete_journey.py mas uno):
 - Ignacio: cohorte y RPE al 100%.
 - Lucas: RPE en 30% de las sesiones de los ultimos 28 dias; el gate lo
   bloquea desde el 29/10.
-- Mateo Corte: entreno hasta el viernes 13/11 con el 75% de RPE en los 28
-  dias a esa fecha; a hoy (22/11) su cobertura es 67%. Antes de PR W la
-  pag. 2 decia que el ACWR "no se muestra" (cobertura de hoy) mientras el
-  anexo mostraba "ACWR al 13/11".
+- Mateo Corte: entreno hasta el viernes 06/11 con el 70% de RPE en los 28
+  dias a esa fecha; a hoy (22/11) su cobertura es 60% y lleva 16 dias sin
+  entrenar. Antes de PR W la pag. 2 decia que el ACWR "no se muestra"
+  (cobertura de hoy) mientras el anexo mostraba "ACWR al dd/mm"; ahora todas
+  las vistas dicen "ACWR al 06/11: x.xx · Sin entrenamientos desde 06/11".
 """
 
 from __future__ import annotations
@@ -42,16 +43,17 @@ from modules.load_monitoring import acwr_reading, weekly_acwr_points
 from tests.test_athlete_journey import COHORT, LOW, SESSIONS, TODAY, production_state
 
 CUT = "Mateo Corte"
-CUT_LAST_DAY = pd.Timestamp("2026-11-13")
+CUT_LAST_DAY = pd.Timestamp("2026-11-06")
+# Del 19/10 al 30/10 no registra 6 de 10 sesiones; despues registra todo.
+CUT_SKIPPED = {pd.Timestamp(day) for day in ("2026-10-20", "2026-10-22", "2026-10-26", "2026-10-27", "2026-10-28", "2026-10-30")}
 NOW = TODAY + pd.Timedelta(hours=12)
 APP_PATH = Path(__file__).resolve().parents[1] / "app.py"
 
 
 def _cut_frames() -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Sesiones lunes a viernes hasta el 13/11; del 26/10 al 06/11 registra 1 de cada 2."""
+    """Sesiones lunes a viernes hasta el viernes 06/11 (CUT_SKIPPED sin RPE); despues deja de entrenar."""
     sessions = [day for day in SESSIONS if day <= CUT_LAST_DAY]
-    gap = [day for day in sessions if pd.Timestamp("2026-10-26") <= day < pd.Timestamp("2026-11-09")]
-    skipped = set(gap[1::2])
+    skipped = CUT_SKIPPED
     raw = pd.DataFrame([
         {"Athlete": CUT, "Assigned Date": day, "Completed Date": day, "Exercise Name": "Sentadilla", "Set Number": 1}
         for day in sessions
@@ -119,11 +121,11 @@ class ValueDateCoverageTest(_GateCase):
 
     def test_cut_athlete_fixture(self) -> None:
         registration = self.readings[CUT]["coverage"]
-        self.assertEqual((registration.logged, registration.sessions), (10, 15))  # 67% a hoy
+        self.assertEqual((registration.logged, registration.sessions), (6, 10))  # 60% a hoy
         self.assertFalse(registration.meets)
         acwr = self.readings[CUT]["acwr"]
         self.assertEqual(pd.Timestamp(acwr["date"]), CUT_LAST_DAY)
-        self.assertEqual((acwr["coverage"].logged, acwr["coverage"].sessions), (15, 20))  # 75% al 13/11
+        self.assertEqual((acwr["coverage"].logged, acwr["coverage"].sessions), (14, 20))  # 70% al 06/11
         self.assertFalse(acwr["gated"])
         self.assertIsNotNone(acwr["value"])
 
@@ -132,7 +134,7 @@ class ValueDateCoverageTest(_GateCase):
         reading = acwr_reading(frame, TODAY)
         self.assertFalse(reading.gated)
         self.assertEqual(reading.coverage.reference_date, CUT_LAST_DAY)
-        self.assertTrue(reading.display_text.startswith("ACWR al 13/11: "), reading.display_text)
+        self.assertTrue(reading.display_text.startswith("ACWR al 06/11: "), reading.display_text)
 
     def test_gated_value_is_never_replaced_by_an_older_valid_one(self) -> None:
         reading = acwr_reading(self.state["acwr_dict"][LOW], TODAY)
@@ -158,7 +160,7 @@ class SameAcwrEverywhereTest(_GateCase):
                 self.assertIn(node, self.annex[athlete])
 
     def test_cut_athlete_shows_dated_value_in_every_view(self) -> None:
-        self.assertTrue(self.annex[CUT].startswith("ACWR al 13/11: "), self.annex[CUT])
+        self.assertTrue(self.annex[CUT].startswith("ACWR al 06/11: "), self.annex[CUT])
         coverage_line = self._load_item(CUT, psum.LOAD_RPE_COVERAGE)
         # El KPI de registro sigue igual: mide el habito a hoy.
         self.assertTrue(coverage_line.startswith("RPE registrado en 67% de las sesiones de 28 días (10 de 15)."))

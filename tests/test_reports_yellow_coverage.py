@@ -165,7 +165,8 @@ class YellowCoverageReportsTest(unittest.TestCase):
     def test_fixture_is_yellow_with_one_session_reported(self):
         evaluable, detail = self.precondition
         self.assertFalse(evaluable)
-        self.assertIn("cobertura amarilla", detail)
+        # PR W: lo decide el RPE de 28 dias (rpe_coverage), no un semaforo.
+        self.assertRegex(detail, r"^RPE en \d+% de las sesiones de 28 días \(\d+/\d+\), mínimo 70%$")
         self.assertEqual(self.internal["analysis_week_label"], "19/10/2026 - 25/10/2026")
         self.assertEqual(self.internal["analysis_week_sessions_with_srpe"], 1)
         self.assertEqual(self.internal["analysis_week_sessions_done"], 4)

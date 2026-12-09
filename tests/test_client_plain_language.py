@@ -107,8 +107,8 @@ class ConfidenceReasonTest(unittest.TestCase):
     def test_green_coverage_never_blames_partial_coverage(self):
         state = green_state()
         with frozen_app_now(NOW):
-            color, _ = report_generator._athlete_coverage_light(state, ATHLETE)
-            self.assertEqual(color, "verde")
+            # PR W: RPE de 28 dias >= 70% (rpe_coverage), sin semaforo.
+            self.assertIsNone(report_generator._athlete_rpe_short(state, ATHLETE))
             pdf = report_generator.generate_visual_report_pdf(state, ATHLETE, "profe")
         text = pdf_text(pdf)
         self.assertIn("nivel de confianza baja", text)

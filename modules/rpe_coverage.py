@@ -41,6 +41,9 @@ PROJECTION_HORIZON_DAYS = 60
 HABITUAL_MIN_TIMES = 2
 FORMATION_TEXT = "carga crónica en formación (estable desde ~{date})"
 NO_SESSIONS_TEXT = "sin sesiones registradas en 28 días"
+# Sin sesiones en los ultimos 14 dias: la cronica ya no "se forma", decae.
+INACTIVE_DAYS = 14
+INACTIVE_TEXT = "Sin entrenamientos desde {date}"
 
 
 _EMPTY_DAYS = np.array([], dtype="datetime64[D]")
@@ -423,6 +426,70 @@ def coverage_from_acwr_frame(acwr_df: pd.DataFrame | None, reference_date: objec
     return RpeCoverage(reference, sessions, logged, streak_source.streak_weeks, streak_source.stable_from)
 
 
+@dataclass(frozen=True)
+class RegistrationCoverage:
+    """Registro de 28 dias de un atleta: RPE y bienestar sobre sus sesiones.
+
+    Dos senales distintas con el mismo denominador (sesiones completadas en
+    Raw Workouts). El bienestar nunca decide la lectura de carga; el RPE la
+    decide via `rpe.meets` y el gate diario del ACWR.
+    """
+
+    rpe: RpeCoverage
+    wellness_logged: int
+
+    @property
+    def sessions(self) -> int:
+        return self.rpe.sessions
+
+    @property
+    def wellness_pct(self) -> float | None:
+        if not self.sessions:
+            return None
+        return 100.0 * min(self.wellness_logged, self.sessions) / self.sessions
+
+    @property
+    def rpe_text(self) -> str:
+        pct = self.rpe.pct
+        if pct is None:
+            return f"RPE: {NO_SESSIONS_TEXT}"
+        return f"RPE: {pct:.0f}% de las sesiones (28 d, {self.rpe.logged}/{self.rpe.sessions})"
+
+    @property
+    def wellness_text(self) -> str:
+        pct = self.wellness_pct
+        return "Bienestar: sin sesiones en 28 d" if pct is None else f"Bienestar: {pct:.0f}% de las sesiones (28 d)"
+
+    @property
+    def text(self) -> str:
+        """"RPE: 100% de las sesiones (28 d, 20/20) · Bienestar: 43% de las sesiones (28 d)"."""
+        return f"{self.rpe_text} · {self.wellness_text}"
+
+
+def registration_by_athlete(
+    raw_df: pd.DataFrame | None,
+    rpe_df: pd.DataFrame | None,
+    wellness_df: pd.DataFrame | None,
+    reference_date: object,
+) -> dict[str, RegistrationCoverage]:
+    """RPE y bienestar de 28 dias por atleta (clave `athlete_match_key`).
+
+    LA funcion del KPI de registro de Hoy, el PDF profe (pag. 2, ejecutivo y
+    anexo), el Recorrido y la vista Datos. Bienestar = sesiones con un
+    registro de bienestar ESE dia / sesiones (nunca > 100%).
+    """
+    reference = pd.Timestamp(reference_date).normalize()
+    start = reference - pd.Timedelta(days=COVERAGE_WINDOW_DAYS - 1)
+    sessions_by_key = session_dates_by_athlete(raw_df)
+    wellness_by_key = logged_dates_by_athlete(wellness_df, value_col="__all__")
+    coverages = coverage_by_athlete(raw_df, rpe_df, reference)
+    result: dict[str, RegistrationCoverage] = {}
+    for key, sessions in sessions_by_key.items():
+        _, wellness_logged = count_in_window(sessions, wellness_by_key.get(key), start, reference)
+        result[key] = RegistrationCoverage(coverages[key], int(wellness_logged))
+    return result
+
+
 def team_registration_table(
     *,
     raw_df: pd.DataFrame | None,
@@ -443,32 +510,29 @@ def team_registration_table(
     sessions_by_key = session_dates_by_athlete(raw_df)
     if not sessions_by_key:
         return pd.DataFrame(columns=columns), None
-    wellness_by_key = logged_dates_by_athlete(wellness_df, value_col="__all__")
     names: dict[str, str] = {}
     raw_athlete_col = "Athlete" if raw_df is not None and "Athlete" in raw_df.columns else "Name"
     if raw_df is not None and raw_athlete_col in raw_df.columns:
         for name in raw_df[raw_athlete_col].dropna().astype(str):
             names.setdefault(athlete_match_key(name), " ".join(name.split()))
     allowed = {athlete_match_key(name) for name in athletes} if athletes is not None else None
-    reference = pd.Timestamp(reference_date).normalize()
-    start = reference - pd.Timedelta(days=COVERAGE_WINDOW_DAYS - 1)
-    coverages = coverage_by_athlete(raw_df, rpe_df, reference)
+    registrations = registration_by_athlete(raw_df, rpe_df, wellness_df, reference_date)
     rows = []
     total_sessions = total_logged = 0
-    for key, sessions in sessions_by_key.items():
+    for key in sessions_by_key:
         if allowed is not None and key not in allowed:
             continue
-        coverage = coverages[key]
+        registration = registrations[key]
+        coverage = registration.rpe
         if not coverage.sessions:
             continue
-        _, wellness_logged = count_in_window(sessions, wellness_by_key.get(key), start, reference)
         total_sessions += coverage.sessions
         total_logged += coverage.logged
         rows.append({
             "Atleta": names.get(key, key),
             "Sesiones (28 d)": coverage.sessions,
             "RPE %": round(100.0 * coverage.coverage, 0),
-            "Bienestar %": round(100.0 * wellness_logged / coverage.sessions, 0),
+            "Bienestar %": round(registration.wellness_pct, 0),
             "Para ver su carga": coverage.projection_label,
         })
     table = pd.DataFrame(rows, columns=columns)
@@ -556,6 +620,17 @@ def _number(value: object) -> float | None:
     return None if pd.isna(numeric) else float(numeric)
 
 
+def inactive_text(last_session: object, reference_date: object) -> str:
+    """"Sin entrenamientos desde dd/mm" si no hay sesiones en los ultimos 14 dias; si no, ""."""
+    last = pd.to_datetime(last_session, errors="coerce")
+    reference = pd.to_datetime(reference_date, errors="coerce")
+    if pd.isna(last) or pd.isna(reference):
+        return ""
+    if (reference.normalize() - last.normalize()).days < INACTIVE_DAYS:
+        return ""
+    return INACTIVE_TEXT.format(date=f"{last:%d/%m}")
+
+
 def formation_text_for(forming: object, stable_from: object) -> str:
     if forming is None or (isinstance(forming, float) and math.isnan(forming)) or not bool(forming):
         return ""
@@ -573,15 +648,19 @@ def acwr_display_text(
     stable_from: object = None,
     value_date: object = None,
     reference_date: object = None,
+    last_session: object = None,
 ) -> str:
     """ACWR visible u oculto (motivo).
 
     "1.12", "1.12 · carga crónica en formación (...)", y si el valor es de
-    antes de la fecha de referencia: "ACWR al 20/11: 1.12".
+    antes de la fecha de referencia: "ACWR al 20/11: 1.12". Sin sesiones en
+    los ultimos 14 dias (`last_session`): "ACWR al 13/11: 1.12 · Sin
+    entrenamientos desde 13/11" en lugar de la leyenda de formacion.
     """
+    stopped = inactive_text(last_session, reference_date)
     number = _number(value)
     if number is not None:
-        legend = formation_text_for(forming, stable_from)
+        legend = stopped or formation_text_for(forming, stable_from)
         text = f"{number:.2f}"
         shown = pd.to_datetime(value_date, errors="coerce")
         reference = pd.to_datetime(reference_date, errors="coerce")
@@ -589,7 +668,9 @@ def acwr_display_text(
             text = f"ACWR al {shown:%d/%m}: {text}"
         return text + (f" · {legend}" if legend else "")
     text = str(reason or "").strip()
-    return text if text and text.lower() != "nan" else "-"
+    if not text or text.lower() == "nan":
+        return "-"
+    return f"{text} · {stopped}" if stopped else text
 
 
 def week_gate_text(coverage_week: object, register_text: object = "") -> str:
