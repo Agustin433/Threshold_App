@@ -47,6 +47,7 @@ from modules.jump_analysis import sanitize_body_weight
 from modules.report_messages import MISSING_GENERIC
 from modules.wellness_scales import WELLNESS_EXPORT_HEADERS, WELLNESS_RESPONSE_SCALE
 from modules.metrics import MONOTONY_MIN_SESSIONS
+from modules.evaluation_sources import SOURCE_PLATFORM, normalize_source
 from modules.rpe_coverage import (
     COVERAGE_MIN,
     REGISTER_RPE_BASE,
@@ -5669,6 +5670,68 @@ def export_plotly_figure_png(
     return None
 
 
+MYJUMP_REPORT_CAPTION = (
+    "Altura por tiempo de vuelo (MyJump 2, celular): otro instrumento que la plataforma, no se "
+    "compara con sus tomas. Valor = promedio de 2 tomas. RSI (DJ, MyJump) = altura / contacto."
+)
+
+
+def myjump_report_table(
+    state: dict[str, object], athlete: str, *, professional: bool
+) -> tuple[list[str], list[list[str]]] | None:
+    """Historial MyJump del atleta para el PDF (seccion aparte). None si no tiene.
+
+    Profe: con el cambio vs la toma anterior y su umbral (TE propio o
+    "provisorio (sin fiabilidad propia)"). Atleta/cliente: fecha, salto y RSI.
+    """
+    from modules import myjump as mj
+
+    summaries = state.get("myjump_summary_df")
+    if not isinstance(summaries, pd.DataFrame):
+        try:
+            summaries = mj.load_summaries()
+        except Exception:
+            return None
+    history = mj.athlete_history(summaries, athlete)
+    if history.empty:
+        return None
+    history = history.tail(8)
+    if professional:
+        table = mj.history_with_changes(summaries, athlete).tail(8)
+        headers = ["Fecha", "CMJ (cm)", mj.MYJUMP_RSI_LABEL, "Contacto (ms)", "Cambio CMJ", "Cambio RSI"]
+        rows = [
+            [str(r["Fecha"]), _fmt_or_dash(r["CMJ altura (cm)"], 1), _fmt_or_dash(r[mj.MYJUMP_RSI_LABEL], 2),
+             _fmt_or_dash(r["DJ contacto (ms)"], 0), str(r["Cambio CMJ"]), str(r["Cambio RSI"])]
+            for _, r in table.iterrows()
+        ]
+        return headers, rows
+    headers = ["Fecha", "Salto CMJ (cm)", mj.MYJUMP_RSI_LABEL]
+    rows = [
+        [pd.Timestamp(r["Date"]).strftime("%d/%m/%Y"), _fmt_or_dash(r.get("CMJ_cm"), 1), _fmt_or_dash(r.get("DJ_RSI"), 2)]
+        for _, r in history.iterrows()
+    ]
+    return headers, rows
+
+
+def _fmt_or_dash(value: object, digits: int) -> str:
+    number = _coerce_float(value)
+    return "-" if number is None else f"{number:.{digits}f}"
+
+
+def _myjump_pdf_table(headers, rows, *, Table, TableStyle, colors, font_size: float = 8.0, col_widths=None):
+    data = [headers] + rows
+    table = Table(data, colWidths=col_widths, repeatRows=1)
+    table.setStyle(TableStyle([
+        ("FONTSIZE", (0, 0), (-1, -1), font_size),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#EEF1F4")),
+        ("LINEBELOW", (0, 0), (-1, 0), 0.5, colors.HexColor("#708C9F")),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F7F9FA")]),
+    ]))
+    return table
+
+
 def _professional_jump_history(state: dict[str, pd.DataFrame | None], athlete: str) -> pd.DataFrame:
     # Una sola generacion de reporte llama a esta funcion mas de una decena de
     # veces con el mismo `state` (tarjetas, evolucion, perfil compuesto,
@@ -5683,6 +5746,13 @@ def _professional_jump_history(state: dict[str, pd.DataFrame | None], athlete: s
     jdf = state.get("jump_df")
     if jdf is None or jdf.empty or "Athlete" not in jdf.columns:
         return pd.DataFrame()
+    # PR T: el historial del PDF es de plataforma. MyJump (y cualquier toma
+    # No-Plataforma) va en su propia seccion, sin mezclarse.
+    if "Source" in jdf.columns:
+        platform_rows = jdf["Source"].map(normalize_source) == SOURCE_PLATFORM
+        jdf = jdf.loc[platform_rows]
+        if jdf.empty:
+            return pd.DataFrame()
     try:
         data = _prepare_jump_df(jdf.copy(), profile_df=_state_profile_df(state))
     except Exception:
@@ -13144,6 +13214,26 @@ def _generate_professional_profile_pdf_reportlab(
             ),
         ]
     )
+    myjump_table = myjump_report_table(state, report_athlete, professional=True) if report_athlete != "Todos" else None
+    if myjump_table is not None:
+
+        def _append_myjump_page(target: list[object]) -> None:
+            from modules.myjump import MYJUMP_LABEL
+
+            target.append(_p(MYJUMP_LABEL, "ProfSection"))
+            target.append(_p(MYJUMP_REPORT_CAPTION, "ProfMuted"))
+            headers, rows = myjump_table
+            target.append(Spacer(1, 2 * mm))
+            target.append(_myjump_pdf_table(
+                [_p(h, "ProfMuted") for h in headers],
+                [[_p(cell, "ProfMuted") for cell in row] for row in rows],
+                Table=Table, TableStyle=TableStyle, colors=colors,
+                col_widths=[20 * mm, 17 * mm, 22 * mm, 19 * mm, 48 * mm, 48 * mm],
+            ))
+
+        from modules.myjump import MYJUMP_LABEL as _MYJUMP_LABEL
+
+        annex_sections.append((_MYJUMP_LABEL, _append_myjump_page))
     annex_lines = _professional_reference_annex_lines(composite_profile, state, report_athlete)
     if annex_lines:
 
@@ -14061,6 +14151,21 @@ def _generate_visual_report_pdf_reportlab(
             # PR H: sin tablas de "ultima semana completa" (carga y bienestar):
             # contradecian la ventana de 6 semanas (Florencia sueno 6.6 vs 8.0 h;
             # Giffon estres 5.1 vs 6.3). Siguen en el PDF profe.
+            story.append(Spacer(1, 4 * mm))
+
+        # ── MyJump (celular): seccion aparte, sin mezclarse con plataforma ──
+        myjump_table = myjump_report_table(state, effective_athlete, professional=False)
+        if myjump_table is not None:
+            from modules.myjump import MYJUMP_LABEL
+
+            headers, rows = myjump_table
+            story.append(KeepTogether([
+                _section_title(MYJUMP_LABEL),
+                Spacer(1, 2 * mm),
+                _tp(MYJUMP_REPORT_CAPTION, "ReportMuted"),
+                Spacer(1, 2 * mm),
+                _myjump_pdf_table(headers, rows, Table=Table, TableStyle=TableStyle, colors=colors, font_size=9.0),
+            ]))
             story.append(Spacer(1, 4 * mm))
 
         # ── Proximos pasos ──────────────────────────────────────────────

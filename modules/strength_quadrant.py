@@ -383,6 +383,12 @@ def build_quadrant_map(
         return QuadrantMap(placements, unplaced, goals, goals_legend(goals))
 
     data = jump_df.copy()
+    # Solo plataforma: el CMJ por vuelo de MyJump/alfombra es otro instrumento
+    # y no entra al mapa (PR T).
+    if "Source" in data.columns:
+        from modules.evaluation_sources import SOURCE_PLATFORM, normalize_source
+
+        data = data[data["Source"].map(normalize_source) == SOURCE_PLATFORM]
     data["Athlete"] = data["Athlete"].astype(str).str.strip()
     data["Date"] = pd.to_datetime(data["Date"], errors="coerce").dt.normalize()
     data["imtp"] = pd.to_numeric(data.get(METRIC_IMTP), errors="coerce") if METRIC_IMTP in data.columns else float("nan")

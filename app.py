@@ -410,7 +410,7 @@ st.set_page_config(
     page_title="Threshold S&C — System",
     page_icon=_PAGE_ICON,
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="auto",
 )
 
 # Colores — Threshold S&C Brand Palette
@@ -7291,10 +7291,21 @@ def _render_evaluation_body(active_eval_source: str, athlete: str | None = None)
             )
 
 
+NO_PLATAFORMA_TABS = ("Análisis No-Plataforma", "Cargar sesión MyJump")
+
+
 @st.fragment
 def _render_no_plataforma_view():
-    """No-Plataforma: sin cambios (MyJump2 / alfombra), con su propio selector."""
-    _render_evaluation_body(SOURCE_NONPLATFORM)
+    """No-Plataforma: analisis (MyJump2 / alfombra) y carga de sesion MyJump en el momento (PR T)."""
+    analysis, load = st.tabs(list(NO_PLATAFORMA_TABS), key="noplat_tab", on_change="rerun")
+    with analysis:
+        if analysis.open is not False:
+            _render_evaluation_body(SOURCE_NONPLATFORM)
+    with load:
+        if load.open is not False:
+            from modules.myjump_view import render_myjump_session
+
+            render_myjump_session(_athlete_options())
 
 
 def _render_athlete_summary_tab(ath_p: str) -> None:
@@ -8245,6 +8256,10 @@ elif active_main_view == VIEW_DATOS:
         kicker="Historial",
     )
     render_history_manager()
+    st.markdown("---")
+    from modules.myjump_view import render_myjump_reliability
+
+    render_myjump_reliability()
 
 record_performance_debug_timing(
     "active_view_render_s",
