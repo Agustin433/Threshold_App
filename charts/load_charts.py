@@ -271,6 +271,20 @@ def chart_volume_by_tag(
                 lambda pattern: STRENGTH_PATTERN_LABELS.get(str(pattern), str(pattern))
             )
         )
+    # PR U: contactos apilados por clase del catalogo pliometrico (reactivo
+    # extensivo / intensivo / balistico / sin clasificar + aterrizajes) y los
+    # lanzamientos de miembro superior aparte. Sin umbrales ni semaforos.
+    from modules.plyo_catalog import CONTACT_STACK_ORDER, THROWS_MMSS_LABEL, stack_label
+
+    if "plyo_class" not in athlete_df.columns:
+        athlete_df["plyo_class"] = pd.NA
+    if "Throws" not in athlete_df.columns:
+        athlete_df["Throws"] = float("nan")
+    stacked = athlete_df["stimulus_category"].isin(["plyo_jump", "landing_mechanics", "lanzamientos_mmss"])
+    athlete_df.loc[stacked, "Category"] = [
+        stack_label(category, plyo_class)
+        for category, plyo_class in zip(athlete_df.loc[stacked, "stimulus_category"], athlete_df.loc[stacked, "plyo_class"])
+    ]
     sections = [
         {
             "title": "Fuerza con carga",
@@ -281,10 +295,17 @@ def chart_volume_by_tag(
         },
         {
             "title": "Pliometria y aterrizajes",
-            "question": "Cuantos contactos pliometricos hubo",
+            "question": "Cuantos contactos por intensidad",
             "categories": ["plyo_jump", "landing_mechanics"],
             "value_col": "Contacts",
             "yaxis": "Contactos",
+        },
+        {
+            "title": "Lanzamientos MMSS",
+            "question": "Cuantos lanzamientos de miembro superior",
+            "categories": ["lanzamientos_mmss", "plyo_jump"],
+            "value_col": "Throws",
+            "yaxis": "Lanzamientos",
         },
         {
             "title": "Derivados olimpicos",
@@ -391,8 +412,11 @@ def chart_volume_by_tag(
         ],
     )
 
-    color_lookup: dict[str, str] = {}
-    palette_index = 0
+    # Misma paleta neutra y mismo color por clase en todos los graficos.
+    color_lookup: dict[str, str] = {
+        label: palette[index % len(palette)] for index, label in enumerate((*CONTACT_STACK_ORDER, THROWS_MMSS_LABEL))
+    }
+    palette_index = len(color_lookup)
     for row_index, section in enumerate(active_sections, start=1):
         grouped = section["grouped"]
         category_names = grouped["Category"].dropna().astype(str).unique().tolist()
@@ -476,6 +500,7 @@ VOLUME_PRINT_LEGEND_ROW_MM = 7.0
 VOLUME_SECTION_TITLES = (
     "Fuerza con carga",
     "Pliometria y aterrizajes",
+    "Lanzamientos MMSS",
     "Derivados olimpicos",
     "Isometricos",
     "Core / anti-rotacion",
@@ -704,6 +729,7 @@ def chart_weekly_external(weekly_external_df: pd.DataFrame, athlete: str, *, the
         ("strength_kg", "Strength kg", colors["navy"]),
         ("plyo_contacts", "Plyo contacts", colors["steel"]),
         ("landing_contacts", "Landing contacts", colors["orange"]),
+        ("throws_mmss", "Lanzamientos MMSS", "#8AA0AE"),
         ("iso_exposures", "Iso exposures", colors["green"]),
         ("core_exposures", "Core exposures", colors["yellow"]),
         ("mobility_exposures", "Mobility exposures", colors["gray"]),

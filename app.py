@@ -5836,6 +5836,7 @@ def render_decision_panel(decision_eval_source: str):
     external_labels = {
         "strength_kg": "Strength kg",
         "plyo_contacts": "Plyo contacts",
+        "throws_mmss": "Lanzamientos MMSS",
         "sprint_exposures": "Sprint exposures",
         "iso_exposures": "ISO exposures",
         "core_exposures": "Core exposures",
@@ -8260,6 +8261,10 @@ elif active_main_view == VIEW_DATOS:
     from modules.myjump_view import render_myjump_reliability
 
     render_myjump_reliability()
+    st.markdown("---")
+    from modules.plyo_catalog_view import render_plyo_catalog
+
+    render_plyo_catalog()
 
 record_performance_debug_timing(
     "active_view_render_s",

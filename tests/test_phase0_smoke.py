@@ -803,7 +803,9 @@ Exequiel,Heredia Garcia,1,,19,9003,Ignorar,999999,Other,99,{ts_day_2}
         # Fuerza se grafica por patron de movimiento (etiqueta canonica), no
         # por el texto crudo del tag.
         self.assertIn("Dominante de rodilla", trace_names)
-        self.assertIn("Jump_Plyo", trace_names)
+        # PR U: la pliometria se apila por clase del catalogo, no por tag.
+        self.assertIn("Reactivo extensivo", trace_names)
+        self.assertNotIn("Jump_Plyo", trace_names)
         self.assertIn("DLO", trace_names)
         self.assertIn("Sprint / COD", trace_names)
         self.assertTrue(any("Fuerza con carga" in text for text in annotation_texts))
