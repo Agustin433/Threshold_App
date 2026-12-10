@@ -179,11 +179,7 @@ from modules.alerts import (
     select_executive_alerts,
 )
 from modules.metrics import calculate_completion_rate, summarize_completion_by_group
-from modules.rpe_coverage import (
-    COVERAGE_MIN,
-    REGISTER_RPE_BASE,
-    team_registration_table,
-)
+from modules.rpe_coverage import team_registration_table
 from modules.load_monitoring import (
     MONOTONY_HIGH,
     build_weekly_acwr_context,
@@ -283,7 +279,6 @@ from modules.report_generator import (
     professional_athlete_history,
     athlete_load_readout,
     week_monotony_strain,
-    athlete_registration_coverage,
     professional_acwr_reading,
     professional_summary_readings,
     REPORT_AUDIENCE_OPTIONS,
@@ -1990,24 +1985,8 @@ _LEGEND = dict(
 def chart_acwr(acwr_df: pd.DataFrame, athlete: str) -> go.Figure:
     fig = go.Figure()
 
-    band_data = [
-        (0.0, 0.8, "rgba(112,140,159,0.10)", "Subcarga"),
-        (0.8, 1.3, "rgba(111,143,120,0.10)", "Óptimo"),
-        (1.3, 1.5, "rgba(196,164,100,0.12)", "Precaución"),
-        (1.5, 3.0, "rgba(181,107,115,0.10)", "Alto riesgo"),
-    ]
-    for y0, y1, color, label in band_data:
-        fig.add_hrect(
-            y0=y0,
-            y1=y1,
-            fillcolor=color,
-            layer="below",
-            line_width=0,
-            annotation_text=label,
-            annotation_position="right",
-            annotation_font=dict(size=9, color=C["muted"]),
-        )
-
+    # Sin franjas de "zonas": el ACWR es contexto, no predice lesion
+    # (Impellizzeri et al. 2020, IJSPP 15:907).
     fig.add_trace(go.Bar(
         x=acwr_df["Date"],
         y=acwr_df["sRPE_diario"],
@@ -3540,19 +3519,6 @@ RPE_COVERAGE_HELP = (
     "con al menos el 70% de las sesiones de la semana y 4 sesiones. Debajo, el registro describe "
     "los huecos y no la carga (Foster 2001; Bourdon et al. 2017)."
 )
-
-
-def _register_text_for(athlete: object, reference_date: object) -> str:
-    """"Registrá tu RPE en cada sesión: con N seguidas ves tu carga (~dd/mm)"; "" si ya cumple o dejo de entrenar.
-
-    La cobertura del PDF profe (`athlete_registration_coverage`).
-    """
-    coverage = athlete_registration_coverage(
-        _current_report_state_snapshot(), str(athlete), pd.Timestamp(reference_date).normalize()
-    )
-    if coverage is None:
-        return REGISTER_RPE_BASE
-    return coverage.register_text
 
 
 def _load_readout_for(athlete: object) -> dict[str, object]:

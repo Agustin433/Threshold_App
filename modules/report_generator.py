@@ -2370,10 +2370,8 @@ def build_report_executive_sheet(
         current_team = _current_week_slice(weekly_summaries.get("weekly_team"))
         current_load = _current_week_slice(weekly_summaries.get("weekly_load"))
         team_row = current_team.tail(1).iloc[0] if not current_team.empty else pd.Series(dtype=object)
-        risk_count = 0
-        if not current_load.empty and "ACWR_EWMA_last" in current_load.columns:
-            risk_series = pd.to_numeric(current_load["ACWR_EWMA_last"], errors="coerce")
-            risk_count = int(risk_series.gt(1.3).sum())
+        # Sin conteo "en precaucion/riesgo" por ACWR > 1.3: el ACWR no tiene
+        # zonas (Impellizzeri et al. 2020, IJSPP 15:907).
 
         week_label = "Semana actual"
         athletes_active = _display_metric(team_row.get("athletes_active"), digits=0)
@@ -2382,7 +2380,6 @@ def build_report_executive_sheet(
             part for part in [
                 f"{athletes_active} atleta(s) activos" if athletes_active != "Sin dato" else None,
                 f"Monotonía media {_display_metric(team_row.get('team_monotony_mean'), digits=2)}" if _coerce_float(team_row.get("team_monotony_mean")) is not None else None,
-                f"{risk_count} en precaución/riesgo" if risk_count > 0 else None,
             ]
             if part
         ) or "Sin lectura semanal consolidada."
@@ -5467,7 +5464,7 @@ def collect_report_plotly_figures(
             {
                 "slug": "acwr",
                 "title": "Carga reciente",
-                "figure": chart_acwr(acwr_df, effective_athlete, theme=theme, zones=True),
+                "figure": chart_acwr(acwr_df, effective_athlete, theme=theme),
                 }
             )
 
@@ -7494,17 +7491,19 @@ def _professional_wellness_context(state: dict[str, pd.DataFrame | None], athlet
         weekly_point_map: dict[pd.Timestamp, dict[str, object]] = {}
         if not weekly_source.empty:
             aggregation_kwargs: dict[str, tuple[str, str | object]] = {
-                "stress": ("Estres", "mean"),
-                "stress_n": ("Estres", lambda s: int(pd.Series(s).notna().sum())),
-                "pain": ("Dolor", "mean"),
-                "pain_n": ("Dolor", lambda s: int(pd.Series(s).notna().sum())),
-                "score": ("__report_wellness_score", "mean"),
-                "score_n": ("__report_wellness_score", lambda s: int(pd.Series(s).notna().sum())),
                 "days": ("Date", lambda s: int(pd.to_datetime(pd.Series(s), errors="coerce").dropna().dt.normalize().nunique())),
             }
-            if sleep_col and sleep_col in weekly_source.columns:
-                aggregation_kwargs["sleep"] = (sleep_col, "mean")
-                aggregation_kwargs["sleep_n"] = (sleep_col, lambda s: int(pd.Series(s).notna().sum()))
+            # Cada componente solo si el export lo trae: un cuestionario sin
+            # Dolor o sin Estres no debe tirar el PDF (KeyError en .agg).
+            for key, column in (
+                ("sleep", sleep_col),
+                ("stress", "Estres"),
+                ("pain", "Dolor"),
+                ("score", "__report_wellness_score"),
+            ):
+                if column and column in weekly_source.columns:
+                    aggregation_kwargs[key] = (column, "mean")
+                    aggregation_kwargs[f"{key}_n"] = (column, lambda s: int(pd.Series(s).notna().sum()))
             weekly_wellness = (
                 weekly_source.groupby("week_start", as_index=False)
                 .agg(**aggregation_kwargs)
@@ -12194,20 +12193,13 @@ def _generate_professional_profile_pdf_reportlab(
         theme = _build_report_chart_theme()
         try:
             from charts.load_charts import chart_acwr
-            return chart_acwr(acwr_frame, report_athlete, theme=theme, zones=True)
+            return chart_acwr(acwr_frame, report_athlete, theme=theme)
         except Exception:
             try:
                 import plotly.graph_objects as go
             except Exception:
                 return None
             fig = go.Figure()
-            for y0, y1, fill, label in [
-                (0.00, 0.80, "#E3F2FD", "Subcarga"),
-                (0.80, 1.30, "#E8F5E9", "Óptimo"),
-                (1.30, 1.50, "#FFF9C4", "Precaución"),
-                (1.50, max(2.5, float(pd.to_numeric(acwr_frame["ACWR_EWMA"], errors="coerce").max() or 2.5) + 0.2), "#FFEBEE", "Alto riesgo"),
-            ]:
-                fig.add_hrect(y0=y0, y1=y1, fillcolor=fill, line_width=0, layer="below", annotation_text=label, annotation_position="right")
             fig.add_trace(
                 go.Scatter(
                     x=acwr_frame["Date"],
