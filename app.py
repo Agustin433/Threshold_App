@@ -37,6 +37,7 @@ from modules.professional_summary import (
 )
 from modules.athlete_journey import build_athlete_journey_from_state
 from modules.journey_component import render_athlete_journey
+from modules.ui_theme import inject_theme
 from charts.athlete_charts import (
     chart_athlete_evolution as shared_chart_athlete_evolution,
     chart_group_position as shared_chart_group_position,
@@ -412,28 +413,28 @@ st.set_page_config(
 # Extraídos del logo: negro puro, azul navy, azul acero, blanco
 C = {
     # Semáforo funcional sobrio
-    "green":  "#6F8F78",
-    "yellow": "#C4A464",
-    "orange": "#C88759",
-    "red":    "#B56B73",
-    "blue":   "#708C9F",
+    "green":  "#2F6B52",
+    "yellow": "#9C6F22",
+    "orange": "#C08A2E",
+    "red":    "#8F2C2C",
+    "blue":   "#3D6485",
 
     # Grilla de grises
-    "gray":   "#5A595B",
-    "white":  "#221F20",
-    "muted":  "#708C9F",
+    "gray":   "#544E4A",
+    "white":  "#161314",
+    "muted":  "#716A65",
 
     # Brand Threshold
-    "navy":   "#0D3C5E",
-    "steel":  "#134263",
-    "navy_glow": "rgba(13,60,94,0.10)",
+    "navy":   "#001843",
+    "steel":  "#114165",
+    "navy_glow": "rgba(0,24,67,0.10)",
 
     # Superficies
-    "bg":      "#F4F6F8",
-    "surface": "#EEF1F4",
-    "card":    "#FEFEFE",
-    "border":  "rgba(13,60,94,0.10)",
-    "border_bright": "rgba(13,60,94,0.18)",
+    "bg":      "#F7F7F7",
+    "surface": "#EFECE9",
+    "card":    "#FFFFFF",
+    "border":  "#E0DBD6",
+    "border_bright": "#C4BDB6",
 }
 
 # El dict local `ACWR_ZONES` quedo eliminado: no lo consumia nadie y sus
@@ -465,702 +466,9 @@ TAG_CATEGORIES = {
 # oscuro anterior que nunca se inyectaban (la hoja viva se aplica mas
 # abajo con st.markdown). Historial en git si hace falta recuperarlo.
 
-st.markdown("""
-<style>
-  @import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=Barlow:wght@400;500;600;700&family=DM+Mono:wght@400;500&display=swap');
-
-  :root {
-    --page-bg: #F4F6F8;
-    --page-surface: #EEF1F4;
-    --card-bg: #FEFEFE;
-    --chip-bg: #F7F9FB;
-    --ink: #221F20;
-    --muted: #708C9F;
-    --steel: #9AA2A9;
-    --gray: #5A595B;
-    --brand: #0D3C5E;
-    --brand-2: #134263;
-    --sidebar-bg: #10293D;
-    --sidebar-bg-2: #0C2335;
-    --sidebar-ink: #FEFEFE;
-    --sidebar-muted: #B7C2CB;
-    --line: rgba(13, 60, 94, 0.10);
-    --line-strong: rgba(13, 60, 94, 0.18);
-    --ok: #6F8F78;
-    --warn: #C4A464;
-    --danger: #B56B73;
-  }
-
-  html, body, [class*="css"], .stApp {
-    background: var(--page-bg) !important;
-    color: var(--ink) !important;
-    font-family: 'Barlow', sans-serif !important;
-    letter-spacing: 0.004em;
-  }
-
-  [data-testid="stAppViewContainer"] {
-    background: linear-gradient(180deg, #F4F6F8 0%, #EEF1F4 100%) !important;
-  }
-
-  [data-testid="stHeader"] {
-    background: rgba(244, 246, 248, 0.94) !important;
-    border-bottom: 1px solid rgba(13, 60, 94, 0.06) !important;
-  }
-
-  .main .block-container {
-    padding-top: 1.15rem !important;
-    padding-bottom: 3.1rem !important;
-    max-width: 1500px !important;
-  }
-
-  h1, h2, h3 {
-    font-family: 'Barlow Condensed', sans-serif !important;
-    color: var(--ink) !important;
-    text-transform: uppercase !important;
-  }
-  h1 {
-    font-size: 1.92rem !important;
-    font-weight: 800 !important;
-    letter-spacing: 0.07em !important;
-    line-height: 1 !important;
-  }
-  h2 {
-    font-size: 1rem !important;
-    font-weight: 700 !important;
-    letter-spacing: 0.16em !important;
-    border-bottom: none !important;
-    padding-bottom: 0 !important;
-    margin-bottom: 0.55rem !important;
-  }
-  h3 {
-    font-size: 0.8rem !important;
-    font-weight: 700 !important;
-    letter-spacing: 0.18em !important;
-    color: var(--muted) !important;
-  }
-  p, li, span, label, div {
-    color: inherit;
-  }
-
-  [data-testid="stSidebar"] {
-    background: linear-gradient(180deg, var(--sidebar-bg) 0%, var(--sidebar-bg-2) 100%) !important;
-    border-right: 1px solid rgba(254, 254, 254, 0.08) !important;
-  }
-  [data-testid="stSidebar"] * {
-    color: var(--sidebar-ink) !important;
-  }
-  [data-testid="stSidebar"] .stCaption,
-  [data-testid="stSidebar"] small {
-    color: var(--sidebar-muted) !important;
-  }
-  [data-testid="stSidebar"] hr {
-    border: none !important;
-    border-top: 1px solid rgba(254, 254, 254, 0.08) !important;
-    margin: 1.2rem 0 !important;
-  }
-  [data-testid="stSidebarNav"] {
-    margin-top: 0.35rem;
-  }
-  [data-testid="stSidebarNav"] ul {
-    gap: 0.25rem;
-  }
-  [data-testid="stSidebarNav"] a {
-    border-radius: 14px;
-    padding: 0.46rem 0.72rem;
-    background: transparent;
-    border: 1px solid transparent;
-    color: rgba(254, 254, 254, 0.76) !important;
-  }
-  [data-testid="stSidebarNav"] a:hover {
-    background: rgba(254, 254, 254, 0.05);
-    border-color: rgba(254, 254, 254, 0.06);
-    color: #FEFEFE !important;
-  }
-  [data-testid="stSidebarNav"] a[aria-current="page"] {
-    background: rgba(254, 254, 254, 0.08);
-    border-color: rgba(254, 254, 254, 0.10);
-    color: #FEFEFE !important;
-  }
-  [data-testid="stSidebar"] .streamlit-expanderHeader {
-    background: rgba(254, 254, 254, 0.04) !important;
-    border: 1px solid rgba(254, 254, 254, 0.09) !important;
-    border-radius: 16px !important;
-    color: #FEFEFE !important;
-  }
-  [data-testid="stSidebar"] .streamlit-expanderContent {
-    background: transparent !important;
-    border: none !important;
-  }
-
-  [data-testid="stSidebar"] .stSelectbox > div > div,
-  [data-testid="stSidebar"] .stTextInput > div > div,
-  [data-testid="stSidebar"] .stDateInput > div > div,
-  [data-testid="stSidebar"] .stMultiSelect > div > div {
-    background: rgba(254, 254, 254, 0.04) !important;
-    border: 1px solid rgba(254, 254, 254, 0.12) !important;
-    color: #FEFEFE !important;
-    border-radius: 14px !important;
-  }
-  [data-testid="stSidebar"] .stSelectbox > div > div:focus-within,
-  [data-testid="stSidebar"] .stTextInput > div > div:focus-within,
-  [data-testid="stSidebar"] .stDateInput > div > div:focus-within,
-  [data-testid="stSidebar"] .stMultiSelect > div > div:focus-within {
-    border-color: rgba(254, 254, 254, 0.25) !important;
-    box-shadow: 0 0 0 3px rgba(254, 254, 254, 0.08) !important;
-  }
-  [data-testid="stSidebar"] [data-testid="stFileUploader"] {
-    background: rgba(254, 254, 254, 0.03) !important;
-    border: 1px dashed rgba(254, 254, 254, 0.18) !important;
-    border-radius: 16px !important;
-  }
-  [data-testid="stSidebar"] [data-testid="stFileUploader"] * {
-    color: rgba(254, 254, 254, 0.82) !important;
-  }
-  /* ── Contraste del sidebar ────────────────────────────────────────
-     El sidebar es un gradiente navy. La regla `[data-testid="stSidebar"] *`
-     pone tinta clara, pero dos familias de elementos se le escapaban:
-
-     1. Los widgets que Streamlit pinta con fondo claro propio (botones y el
-        boton "Browse files" del uploader). El contenedor recibia tinta de
-        marca pero el <span> interno seguia heredando blanco, asi que el texto
-        quedaba blanco sobre boton blanco. Por eso hace falta el `*`.
-     2. Los labels de widgets, que en Streamlit 1.56 traen su propia tinta
-        oscura con mayor especificidad y quedaban casi negros sobre el navy.
-
-     Ambas se resuelven declarando explicitamente la tinta segun el fondo
-     real sobre el que cae cada elemento. */
-
-  /* Sobre el gradiente navy -> tinta clara. */
-  [data-testid="stSidebar"] label,
-  [data-testid="stSidebar"] label *,
-  [data-testid="stSidebar"] [data-testid="stWidgetLabel"],
-  [data-testid="stSidebar"] [data-testid="stWidgetLabel"] *,
-  [data-testid="stSidebar"] [data-testid="stAlert"],
-  [data-testid="stSidebar"] [data-testid="stAlert"] *,
-  [data-testid="stSidebar"] [data-testid="stExpander"] summary,
-  [data-testid="stSidebar"] [data-testid="stExpander"] summary * {
-    color: var(--sidebar-ink) !important;
-  }
-  /* Los labels de radio, toggle y campos traen tinta oscura propia con mayor
-     especificidad que la regla general, y quedaban casi negros sobre el navy
-     (1.09:1). Se los ancla por testid del widget para ganar la cascada. */
-  [data-testid="stSidebar"] [data-testid="stRadio"] *,
-  [data-testid="stSidebar"] [data-testid="stCheckbox"] *,
-  [data-testid="stSidebar"] [data-testid="stToggle"] *,
-  [data-testid="stSidebar"] [data-testid="stTextInput"] label *,
-  [data-testid="stSidebar"] [data-testid="stNumberInput"] label *,
-  [data-testid="stSidebar"] [data-testid="stDateInput"] label *,
-  [data-testid="stSidebar"] [data-testid="stSelectbox"] label *,
-  [data-testid="stSidebar"] [data-testid="stFileUploaderDropzoneInstructions"],
-  [data-testid="stSidebar"] [data-testid="stFileUploaderDropzoneInstructions"] * {
-    color: var(--sidebar-ink) !important;
-  }
-  /* Streamlit inyecta sus estilos despues de este bloque, asi que con igual
-     especificidad e `!important` gana el suyo. Se sube la especificidad
-     apuntando al <p> final dentro del label del widget. */
-  [data-testid="stSidebar"] [data-testid="stWidgetLabel"] [data-testid="stMarkdownContainer"] p,
-  [data-testid="stSidebar"] [data-testid="stRadio"] [data-testid="stMarkdownContainer"] p,
-  [data-testid="stSidebar"] [data-testid="stCheckbox"] [data-testid="stMarkdownContainer"] p {
-    color: var(--sidebar-ink) !important;
-  }
-  /* El dropzone del uploader trae fondo claro solido propio, sobre el que la
-     tinta clara del sidebar era ilegible (1.07:1). Se lo alinea con el fondo
-     navy en vez de invertir la tinta, para no romper la lectura del bloque. */
-  [data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] {
-    background: rgba(10, 26, 40, 0.55) !important;
-    border: 1px dashed rgba(254, 254, 254, 0.22) !important;
-  }
-
-  /* Sobre fondo claro propio -> tinta de marca. El `*` es lo que faltaba:
-     sin el, el texto del boton quedaba blanco sobre blanco (1.00:1). */
-  [data-testid="stSidebar"] .stButton > button,
-  [data-testid="stSidebar"] .stButton > button *,
-  [data-testid="stSidebar"] .stDownloadButton > button,
-  [data-testid="stSidebar"] .stDownloadButton > button *,
-  [data-testid="stSidebar"] [data-testid="stFormSubmitButton"] > button,
-  [data-testid="stSidebar"] [data-testid="stFormSubmitButton"] > button *,
-  [data-testid="stSidebar"] [data-testid="stFileUploader"] button,
-  [data-testid="stSidebar"] [data-testid="stFileUploader"] button * {
-    background: #FEFEFE !important;
-    color: var(--brand) !important;
-    border-color: rgba(13, 60, 94, 0.18) !important;
-  }
-  [data-testid="stSidebar"] .stButton > button:hover,
-  [data-testid="stSidebar"] .stButton > button:hover *,
-  [data-testid="stSidebar"] .stDownloadButton > button:hover,
-  [data-testid="stSidebar"] .stDownloadButton > button:hover *,
-  [data-testid="stSidebar"] [data-testid="stFormSubmitButton"] > button:hover,
-  [data-testid="stSidebar"] [data-testid="stFormSubmitButton"] > button:hover *,
-  [data-testid="stSidebar"] [data-testid="stFileUploader"] button:hover,
-  [data-testid="stSidebar"] [data-testid="stFileUploader"] button:hover * {
-    background: #E7EDF2 !important;
-    color: var(--brand) !important;
-  }
-
-  .brand-cover {
-    position: relative;
-    overflow: hidden;
-    background: #FFFFFF;
-    border: 1px solid var(--line);
-    border-radius: 24px;
-    padding: 1.45rem 1.65rem 1.3rem 1.65rem;
-    margin-bottom: 1.15rem;
-    box-shadow: 0 14px 34px rgba(34, 31, 32, 0.035);
-  }
-  .brand-cover::before {
-    content: "";
-    position: absolute;
-    inset: 0 0 auto 0;
-    height: 3px;
-    background: linear-gradient(90deg, var(--brand) 0%, var(--brand-2) 100%);
-  }
-  .brand-header-row {
-    display: block;
-  }
-  .brand-logo-plaque {
-    width: min(560px, 100%);
-    background: linear-gradient(180deg, var(--sidebar-bg) 0%, var(--sidebar-bg-2) 100%);
-    border: 1px solid rgba(12, 35, 53, 0.24);
-    border-radius: 20px;
-    padding: 1rem 1.2rem 0.95rem 1.2rem;
-    margin: 0.1rem 0 1rem 0;
-    box-shadow: inset 0 1px 0 rgba(254, 254, 254, 0.04);
-  }
-  .brand-wordmark {
-    width: min(500px, 100%);
-    height: auto;
-    display: block;
-  }
-  .brand-wordmark-fallback {
-    font-family: 'Barlow Condensed', sans-serif;
-    font-size: clamp(1.8rem, 5.4vw, 3rem);
-    font-weight: 800;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: #FEFEFE !important;
-    line-height: 0.94;
-  }
-  .brand-kicker {
-    font-family: 'Barlow Condensed', sans-serif;
-    font-size: 0.7rem;
-    font-weight: 700;
-    letter-spacing: 0.24em;
-    text-transform: uppercase;
-    color: var(--muted) !important;
-    margin-bottom: 0.45rem;
-  }
-  .brand-subtitle {
-    margin-top: 0.72rem;
-    max-width: 50rem;
-    color: var(--gray) !important;
-    font-size: 0.98rem;
-    line-height: 1.58;
-  }
-  .brand-badges {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.85rem 1.15rem;
-    margin-top: 0.95rem;
-  }
-  .brand-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.45rem;
-    padding: 0;
-    border: none;
-    background: transparent;
-    font-family: 'Barlow Condensed', sans-serif;
-    font-size: 0.76rem;
-    font-weight: 700;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    color: var(--gray) !important;
-  }
-  .brand-badge::before {
-    content: "";
-    width: 7px;
-    height: 7px;
-    border-radius: 999px;
-    background: rgba(13, 60, 94, 0.26);
-  }
-
-  .module-header {
-    background: var(--card-bg);
-    border: 1px solid var(--line);
-    border-left: 4px solid var(--brand);
-    border-radius: 20px;
-    padding: 0.95rem 1.15rem 0.92rem 1rem;
-    margin: 0 0 1rem 0;
-  }
-  .module-kicker {
-    font-family: 'Barlow Condensed', sans-serif;
-    font-size: 0.75rem;
-    font-weight: 700;
-    letter-spacing: 0.18em;
-    text-transform: uppercase;
-    color: var(--muted) !important;
-    margin-bottom: 0.26rem;
-  }
-  .module-title {
-    font-family: 'Barlow Condensed', sans-serif;
-    font-size: 1.28rem;
-    font-weight: 800;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-    color: var(--ink) !important;
-    line-height: 1;
-  }
-  .module-subtitle {
-    margin-top: 0.38rem;
-    color: var(--muted) !important;
-    font-family: 'Barlow Condensed', sans-serif;
-    font-size: 0.74rem;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    line-height: 1.45;
-  }
-  .sidebar-brand-shell {
-    padding: 0 0 16px 0;
-    border-bottom: 1px solid rgba(254,254,254,0.08);
-    margin-bottom: 16px;
-  }
-  .sidebar-brand-wordmark {
-    width: 100%;
-    height: auto;
-    display: block;
-    margin-bottom: 12px;
-  }
-  .sidebar-wordmark-fallback {
-    font-family: 'Barlow Condensed', sans-serif;
-    font-size: 1.52rem;
-    font-weight: 800;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: #FEFEFE !important;
-    line-height: 0.94;
-    margin-bottom: 12px;
-  }
-  .sidebar-brand-caption {
-    font-family: 'Barlow Condensed', sans-serif;
-    font-size: 12px;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    color: #B7C2CB !important;
-  }
-
-  .subsection-shell {
-    margin: 0.1rem 0 0.9rem 0;
-  }
-  .subsection-kicker {
-    font-family: 'Barlow Condensed', sans-serif;
-    font-size: 0.75rem;
-    font-weight: 700;
-    letter-spacing: 0.18em;
-    text-transform: uppercase;
-    color: var(--muted) !important;
-    margin-bottom: 0.2rem;
-  }
-  .subsection-title {
-    font-family: 'Barlow Condensed', sans-serif;
-    font-size: 0.96rem;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--ink) !important;
-  }
-  .subsection-detail {
-    margin-top: 0.16rem;
-    color: var(--muted) !important;
-    font-size: 0.88rem;
-    line-height: 1.55;
-  }
-
-  .ui-badge-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.55rem;
-    margin: 0.4rem 0 1rem 0;
-  }
-  .ui-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.55rem;
-    padding: 0.52rem 0.75rem;
-    border-radius: 999px;
-    background: var(--chip-bg);
-    border: 1px solid var(--line);
-    font-family: 'Barlow Condensed', sans-serif;
-    font-size: 0.72rem;
-    font-weight: 700;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-  }
-  .ui-badge-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 999px;
-    background: var(--steel);
-  }
-  .ui-badge strong {
-    font-weight: 800;
-  }
-  .ui-badge--ok {
-    color: var(--brand) !important;
-  }
-  .ui-badge--ok .ui-badge-dot {
-    background: var(--ok);
-  }
-  .ui-badge--pending {
-    color: var(--gray) !important;
-  }
-
-  .sidebar-panel {
-    background: rgba(254, 254, 254, 0.04);
-    border: 1px solid rgba(254, 254, 254, 0.08);
-    border-radius: 18px;
-    padding: 0.9rem 1rem;
-    margin: 0.7rem 0 1rem 0;
-  }
-  .sidebar-panel-title {
-    font-family: 'Barlow Condensed', sans-serif;
-    font-size: 0.7rem;
-    font-weight: 700;
-    letter-spacing: 0.22em;
-    text-transform: uppercase;
-    color: #FEFEFE !important;
-    margin-bottom: 0.5rem;
-  }
-  .sidebar-status-list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.42rem;
-  }
-  .sidebar-status-item {
-    display: flex;
-    align-items: center;
-    gap: 0.55rem;
-    color: rgba(254, 254, 254, 0.88) !important;
-    font-size: 0.78rem;
-    line-height: 1.35;
-  }
-  .sidebar-status-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 999px;
-    background: rgba(154, 162, 169, 0.95);
-  }
-  .sidebar-status-dot.is-on {
-    background: var(--ok);
-  }
-  .sidebar-status-dot.is-partial {
-    background: var(--warn);
-  }
-
-  [data-testid="metric-container"] {
-    background: var(--card-bg) !important;
-    border: 1px solid var(--line) !important;
-    border-top: 3px solid rgba(13, 60, 94, 0.18) !important;
-    border-radius: 20px !important;
-    padding: 1rem 1.12rem 0.95rem !important;
-    box-shadow: none !important;
-  }
-  [data-testid="metric-container"] > div:first-child {
-    font-family: 'Barlow Condensed', sans-serif !important;
-    font-size: 0.75rem !important;
-    font-weight: 700 !important;
-    letter-spacing: 0.14em !important;
-    text-transform: uppercase !important;
-    color: var(--muted) !important;
-  }
-  [data-testid="metric-container"] > div:nth-child(2) {
-    font-family: 'DM Mono', monospace !important;
-    font-size: 1.68rem !important;
-    font-weight: 500 !important;
-    color: var(--ink) !important;
-  }
-
-  .stTabs [data-baseweb="tab-list"] {
-    gap: 0.35rem !important;
-    border: 1px solid var(--line) !important;
-    background: rgba(255, 255, 255, 0.74) !important;
-    border-radius: 18px !important;
-    padding: 0.35rem !important;
-    margin-bottom: 1.05rem !important;
-  }
-  .stTabs [data-baseweb="tab"] {
-    height: auto !important;
-    padding: 0.72rem 0.92rem !important;
-    margin: 0 !important;
-    border-radius: 12px !important;
-    border: 1px solid transparent !important;
-    background: transparent !important;
-    font-family: 'Barlow Condensed', sans-serif !important;
-    font-size: 0.76rem !important;
-    font-weight: 700 !important;
-    letter-spacing: 0.14em !important;
-    text-transform: uppercase !important;
-    color: var(--muted) !important;
-  }
-  .stTabs [data-baseweb="tab"]:hover {
-    background: rgba(13, 60, 94, 0.05) !important;
-  }
-  .stTabs [aria-selected="true"] {
-    background: #FFFFFF !important;
-    border-color: rgba(13, 60, 94, 0.08) !important;
-    color: var(--brand) !important;
-    box-shadow: inset 0 -2px 0 var(--brand);
-  }
-
-  .stDataFrame, [data-testid="stDataFrame"] {
-    background: var(--card-bg) !important;
-    border: 1px solid var(--line) !important;
-    border-radius: 18px !important;
-  }
-  .stDataFrame th {
-    background: #F8FAFB !important;
-    border-bottom: 1px solid var(--line) !important;
-    color: var(--muted) !important;
-    font-family: 'Barlow Condensed', sans-serif !important;
-    font-size: 0.68rem !important;
-    letter-spacing: 0.18em !important;
-    text-transform: uppercase !important;
-  }
-  .stDataFrame td {
-    color: var(--ink) !important;
-    font-family: 'DM Mono', monospace !important;
-    font-size: 0.76rem !important;
-  }
-
-  .stSelectbox > div > div,
-  .stTextInput > div > div,
-  .stDateInput > div > div,
-  .stMultiSelect > div > div {
-    min-height: 46px !important;
-    background: var(--card-bg) !important;
-    border: 1px solid var(--line-strong) !important;
-    border-radius: 14px !important;
-    color: var(--ink) !important;
-  }
-  .stSelectbox > div > div:focus-within,
-  .stTextInput > div > div:focus-within,
-  .stDateInput > div > div:focus-within,
-  .stMultiSelect > div > div:focus-within {
-    border-color: rgba(13, 60, 94, 0.28) !important;
-    box-shadow: 0 0 0 3px rgba(13, 60, 94, 0.08) !important;
-  }
-
-  [data-testid="stFileUploader"] {
-    background: var(--card-bg) !important;
-    border: 1px dashed rgba(13, 60, 94, 0.20) !important;
-    border-radius: 16px !important;
-  }
-  [data-testid="stFileUploader"] * {
-    color: var(--muted) !important;
-  }
-
-  .stButton > button,
-  .stDownloadButton > button {
-    min-height: 44px !important;
-    border-radius: 14px !important;
-    background: var(--brand) !important;
-    color: #FEFEFE !important;
-    border: 1px solid rgba(13, 60, 94, 0.16) !important;
-    font-family: 'Barlow Condensed', sans-serif !important;
-    font-weight: 700 !important;
-    font-size: 0.75rem !important;
-    letter-spacing: 0.14em !important;
-    text-transform: uppercase !important;
-    padding: 0.62rem 1rem !important;
-  }
-  .stButton > button:hover,
-  .stDownloadButton > button:hover {
-    background: var(--brand-2) !important;
-    box-shadow: none !important;
-  }
-
-  .streamlit-expanderHeader {
-    background: var(--card-bg) !important;
-    border: 1px solid var(--line) !important;
-    border-radius: 18px !important;
-    padding: 0.45rem 0.72rem !important;
-    font-family: 'Barlow Condensed', sans-serif !important;
-    font-size: 0.74rem !important;
-    font-weight: 700 !important;
-    letter-spacing: 0.14em !important;
-    text-transform: uppercase !important;
-    color: var(--brand) !important;
-  }
-  .streamlit-expanderContent {
-    background: transparent !important;
-    border: none !important;
-    padding-top: 0.45rem !important;
-  }
-
-  .stCheckbox [data-testid="stMarkdownContainer"] p,
-  .stRadio [data-testid="stMarkdownContainer"] p {
-    color: var(--ink) !important;
-    font-size: 0.9rem !important;
-  }
-  input[type="checkbox"],
-  input[type="radio"] {
-    accent-color: var(--brand);
-  }
-
-  .alert-r, .alert-y, .alert-g, .alert-b {
-    padding: 0.92rem 1rem;
-    border-radius: 16px;
-    margin: 0.65rem 0;
-    font-size: 0.92rem;
-    line-height: 1.56;
-    border: 1px solid var(--line);
-    color: var(--ink) !important;
-  }
-  .alert-r { background: rgba(181, 107, 115, 0.08); border-left: 4px solid var(--danger); }
-  .alert-y { background: rgba(196, 164, 100, 0.09); border-left: 4px solid var(--warn); }
-  .alert-g { background: rgba(111, 143, 120, 0.09); border-left: 4px solid var(--ok); }
-  .alert-b { background: rgba(13, 60, 94, 0.06); border-left: 4px solid var(--brand); }
-
-  .stSuccess, .stWarning, .stError, .stInfo {
-    border-radius: 16px !important;
-    border: 1px solid var(--line) !important;
-  }
-
-  .stPlotlyChart {
-    background: var(--card-bg) !important;
-    border: 1px solid var(--line) !important;
-    border-radius: 22px !important;
-    padding: 0.38rem 0.25rem 0.12rem !important;
-    box-shadow: none !important;
-  }
-
-  [data-testid="stPageLink-NavLink"] {
-    background: #FFFFFF !important;
-    border: 1px solid var(--line) !important;
-    border-radius: 14px !important;
-    padding: 0.68rem 0.85rem !important;
-  }
-
-  hr {
-    border: none !important;
-    border-top: 1px solid var(--line) !important;
-    margin: 1.45rem 0 !important;
-  }
-
-  .stCaption, small, caption {
-    color: var(--muted) !important;
-    font-size: 0.74rem !important;
-    letter-spacing: 0.03em !important;
-  }
-
-  ::-webkit-scrollbar { width: 6px; height: 6px; }
-  ::-webkit-scrollbar-track { background: var(--page-bg); }
-  ::-webkit-scrollbar-thumb { background: rgba(13, 60, 94, 0.22); border-radius: 999px; }
-  ::-webkit-scrollbar-thumb:hover { background: rgba(13, 60, 94, 0.34); }
-</style>
-""", unsafe_allow_html=True)
+# La hoja de estilos vive en modules/ui_theme.py (tokens + clases propias);
+# colores, radios y fuentes base van en .streamlit/config.toml.
+inject_theme()
 
 # ════════════════════════════════════════════════════════════════════
 # PARSERS — Teambuildr specific formats
@@ -1958,19 +1266,20 @@ def rename_evaluation_athlete_remote(old_name: str, new_name: str) -> dict[str, 
 
 _DARK = dict(
     template="plotly_white",
-    paper_bgcolor=C["bg"],
+    # Los graficos van sobre tarjeta blanca (.stPlotlyChart en ui_theme).
+    paper_bgcolor=C["card"],
     plot_bgcolor=C["card"],
-    font=dict(family="Barlow, sans-serif", color=C["white"], size=11),
+    font=dict(family="Public Sans, Helvetica Neue, Arial, sans-serif", color=C["white"], size=11),
     margin=dict(l=44, r=32, t=68, b=48),
 )
-_GRID = "rgba(34, 31, 32, 0.08)"
-_GRID_SOFT = "rgba(34, 31, 32, 0.05)"
-_REFERENCE_LINE = "rgba(34, 31, 32, 0.18)"
-_REFERENCE_FILL = "rgba(13, 60, 94, 0.06)"
+_GRID = "rgba(22, 19, 20, 0.08)"
+_GRID_SOFT = "rgba(22, 19, 20, 0.05)"
+_REFERENCE_LINE = "rgba(22, 19, 20, 0.18)"
+_REFERENCE_FILL = "rgba(0, 24, 67, 0.06)"
 _LEGEND = dict(
     orientation="h",
     y=-0.18,
-    bgcolor="rgba(254, 254, 254, 0.92)",
+    bgcolor="rgba(255, 255, 255, 0.92)",
     bordercolor=C["border"],
     borderwidth=1,
     font=dict(size=9, color=C["gray"]),
@@ -1986,7 +1295,7 @@ def chart_acwr(acwr_df: pd.DataFrame, athlete: str) -> go.Figure:
         x=acwr_df["Date"],
         y=acwr_df["sRPE_diario"],
         name="sRPE diario",
-        marker_color="rgba(112,140,159,0.35)",
+        marker_color="#C4BDB6",
         yaxis="y2",
         hovertemplate="%{x|%d/%m}<br>sRPE: %{y:.0f} UA<extra></extra>",
     ))
@@ -2289,7 +1598,7 @@ def _brand_icon_markup(size_px: int = 52) -> str:
     return (
         f'<div style="width:{size_px}px;height:{size_px}px;border-radius:16px;'
         'display:flex;align-items:center;justify-content:center;'
-        'background:linear-gradient(135deg,#0D3C5E 0%,#134263 100%);'
+        'background:linear-gradient(135deg,#001843 0%,#134263 100%);'
         'color:#FEFEFE;font-weight:700;letter-spacing:0.08em;'
         'box-shadow:0 14px 30px rgba(13,60,94,0.12);">T</div>'
     )
@@ -2358,20 +1667,10 @@ def render_status_badges(items: list[tuple[str, bool]]):
 
 
 def render_quality_alert_chip(message: str, tone: str = "warning"):
-    palette = {
-        "warning": ("rgba(196,164,100,0.14)", "rgba(196,164,100,0.35)", "#7A5E1E"),
-        "danger": ("rgba(181,107,115,0.14)", "rgba(181,107,115,0.35)", "#7B3A43"),
-        "info": ("rgba(110,140,159,0.12)", "rgba(110,140,159,0.28)", "#315066"),
-    }
-    bg, border, text = palette.get(tone, palette["warning"])
+    tone_class = tone if tone in {"warning", "danger", "info"} else "warning"
     safe_message = html.escape(message)
     st.markdown(
-        (
-            f'<div style="display:inline-block; width:100%; margin:0 0 8px 0; '
-            f'padding:8px 12px; border-radius:12px; '
-            f'background:{bg}; border:1px solid {border}; color:{text};">'
-            f"{safe_message}</div>"
-        ),
+        f'<div class="th-quality th-quality--{tone_class}">{safe_message}</div>',
         unsafe_allow_html=True,
     )
 
@@ -2422,14 +1721,9 @@ def render_product_alert_feed(alerts: list[dict[str, object]], max_items: int | 
         st.caption(empty_text)
         return
 
-    palette = {
-        "danger": ("rgba(181,107,115,0.15)", "rgba(181,107,115,0.42)", "#7B3D45"),
-        "warning": ("rgba(196,164,100,0.16)", "rgba(196,164,100,0.42)", "#745820"),
-        "info": ("rgba(112,140,159,0.13)", "rgba(112,140,159,0.32)", "#315066"),
-    }
     for alert in displayed:
         severity = str(alert.get("severity", "info"))
-        bg, border, text_color = palette.get(severity, palette["info"])
+        tone = severity if severity in {"danger", "warning", "info"} else "info"
         raw_category = str(alert.get("category", "alert"))
         category = ALERT_CATEGORY_LABELS.get(raw_category, raw_category.replace("_", " ").capitalize())
         athlete = str(alert.get("athlete") or "Equipo")
@@ -2437,21 +1731,15 @@ def render_product_alert_feed(alerts: list[dict[str, object]], max_items: int | 
         title = html.escape(str(alert.get("title", "")))
         message = html.escape(str(alert.get("message", "")))
         action = html.escape(str(alert.get("action", "")))
-        action_html = f'<div style="margin-top:0.35rem;color:{text_color};font-weight:650;">Acción: {action}</div>' if action else ""
+        action_html = f'<div class="th-alert-action">Acción: {action}</div>' if action else ""
         st.markdown(
             f"""
-<div style="
-  background:{bg};
-  border:1px solid {border};
-  border-radius:14px;
-  padding:0.8rem 0.95rem;
-  margin:0 0 0.55rem 0;
-">
-  <div style="font-size:0.75rem;letter-spacing:0.10em;text-transform:uppercase;color:{text_color};font-weight:750;">
+<div class="th-alert th-alert--{tone}">
+  <div class="th-alert-meta">
     {html.escape(category)} · Prioridad {html.escape(severity_label)} · {html.escape(athlete)}
   </div>
-  <div style="font-size:0.98rem;font-weight:760;color:#221F20;margin-top:0.25rem;">{title}</div>
-  <div style="font-size:0.9rem;line-height:1.5;color:#3F3D40;margin-top:0.18rem;">{message}</div>
+  <div class="th-alert-title">{title}</div>
+  <div class="th-alert-message">{message}</div>
   {action_html}
 </div>
 """,
@@ -2477,25 +1765,15 @@ def render_sidebar_status_panel(items: list[tuple[str, str, bool]]):
 def render_report_note(title: str, summary: str, focuses: list[str] | None = None, kicker: str = "Interpretacion"):
     focus_html = ""
     if focuses:
-        items = "".join(
-            f'<li style="margin:0 0 0.35rem 1rem;color:#5A595B;">{html.escape(str(item))}</li>'
-            for item in focuses
-        )
-        focus_html = f'<ul style="margin:0.6rem 0 0;padding:0;">{items}</ul>'
+        items = "".join(f"<li>{html.escape(str(item))}</li>" for item in focuses)
+        focus_html = f"<ul>{items}</ul>"
 
     st.markdown(
         f"""
-<div style="
-  background:#FEFEFE;
-  border:1px solid rgba(13,60,94,0.10);
-  border-radius:16px;
-  padding:1rem 1.1rem;
-  box-shadow:0 1px 0 rgba(13,60,94,0.04);
-  margin:0.25rem 0 0.8rem 0;
-">
-  <div style="font-size:0.75rem;letter-spacing:0.12em;text-transform:uppercase;color:#708C9F;margin-bottom:0.4rem;">{html.escape(kicker)}</div>
-  <div style="font-size:1rem;font-weight:700;color:#221F20;margin-bottom:0.45rem;">{html.escape(title)}</div>
-  <div style="font-size:0.92rem;line-height:1.6;color:#221F20;">{html.escape(summary)}</div>
+<div class="th-note">
+  <div class="th-eyebrow">{html.escape(kicker)}</div>
+  <div class="th-note-title">{html.escape(title)}</div>
+  <div class="th-note-body">{html.escape(summary)}</div>
   {focus_html}
 </div>
 """,
@@ -2507,46 +1785,23 @@ def render_jump_flag_chips(flags: list[dict[str, str]]):
     if not flags:
         return
 
-    palette = {
-        "green": ("rgba(111,143,120,0.16)", "#446555"),
-        "yellow": ("rgba(196,164,100,0.18)", "#7C5D1F"),
-        "red": ("rgba(181,107,115,0.18)", "#7B3D45"),
-        "gray": ("rgba(112,140,159,0.16)", "#41515E"),
-    }
     chips = []
     for flag in flags:
-        bg, fg = palette.get(flag.get("level"), ("rgba(112,140,159,0.16)", "#41515E"))
-        chips.append(
-            f'<span style="display:inline-flex;align-items:center;padding:0.35rem 0.7rem;'
-            f'border-radius:999px;background:{bg};color:{fg};font-size:0.88rem;'
-            'font-weight:600;border:1px solid rgba(13,60,94,0.08);">'
-            f"{html.escape(str(flag.get('text', '')))}</span>"
-        )
-    st.markdown(
-        f'<div style="display:flex;gap:0.45rem;flex-wrap:wrap;margin:0.2rem 0 0.9rem;">{"".join(chips)}</div>',
-        unsafe_allow_html=True,
-    )
+        level = flag.get("level")
+        tone = level if level in {"green", "yellow", "red", "gray"} else "gray"
+        chips.append(f'<span class="th-chip th-chip--{tone}">{html.escape(str(flag.get("text", "")))}</span>')
+    st.markdown(f'<div class="th-chip-row">{"".join(chips)}</div>', unsafe_allow_html=True)
 
 
 def render_jump_feedback(lines: list[str], *, kicker: str = "Devolucion automatica"):
     if not lines:
         return
 
-    body = "".join(
-        f'<div style="margin:0 0 0.38rem;color:#221F20;">{html.escape(str(line))}</div>'
-        for line in lines
-    )
+    body = "".join(f'<div class="th-note-line">{html.escape(str(line))}</div>' for line in lines)
     st.markdown(
         f"""
-<div style="
-  background:#FEFEFE;
-  border:1px solid rgba(13,60,94,0.10);
-  border-radius:16px;
-  padding:1rem 1.1rem;
-  box-shadow:0 1px 0 rgba(13,60,94,0.04);
-  margin:0.25rem 0 0.8rem 0;
-">
-  <div style="font-size:0.75rem;letter-spacing:0.12em;text-transform:uppercase;color:#708C9F;margin-bottom:0.4rem;">{html.escape(kicker)}</div>
+<div class="th-note">
+  <div class="th-eyebrow">{html.escape(kicker)}</div>
   {body}
 </div>
 """,
@@ -2672,7 +1927,7 @@ def render_jump_temporal_delta_table(delta_df: pd.DataFrame):
     signal_palette = {
         "mejora relevante": ("rgba(111,143,120,0.16)", "#446555"),
         "caida relevante": ("rgba(181,107,115,0.18)", "#7B3D45"),
-        "sin cambio relevante": ("rgba(112,140,159,0.16)", "#41515E"),
+        "sin cambio relevante": ("#EFECE9", "#544E4A"),
         "sin dato anterior": ("rgba(196,164,100,0.12)", "#6D5D3C"),
     }
     signal_values = delta_df["Signal"].reset_index(drop=True)
@@ -2680,7 +1935,7 @@ def render_jump_temporal_delta_table(delta_df: pd.DataFrame):
     def _style_signal(column: pd.Series) -> list[str]:
         styles: list[str] = []
         for idx, _ in enumerate(column):
-            bg, fg = signal_palette.get(signal_values.iloc[idx], ("rgba(112,140,159,0.16)", "#41515E"))
+            bg, fg = signal_palette.get(signal_values.iloc[idx], ("#EFECE9", "#544E4A"))
             styles.append(f"background-color: {bg}; color: {fg}; font-weight: 700;")
         return styles
 
@@ -2697,9 +1952,9 @@ def render_jump_baseline_delta_table(baseline_df: pd.DataFrame):
     signal_palette = {
         "mejora vs baseline": ("rgba(111,143,120,0.16)", "#446555"),
         "caida vs baseline": ("rgba(181,107,115,0.18)", "#7B3D45"),
-        "sin cambio vs baseline": ("rgba(112,140,159,0.16)", "#41515E"),
+        "sin cambio vs baseline": ("#EFECE9", "#544E4A"),
         "baseline insuficiente": ("rgba(196,164,100,0.12)", "#6D5D3C"),
-        "sin dato actual": ("rgba(112,140,159,0.12)", "#41515E"),
+        "sin dato actual": ("#EFECE9", "#544E4A"),
         "no comparable por era": ("rgba(196,164,100,0.12)", "#6D5D3C"),
     }
     signal_values = baseline_df["Signal"].reset_index(drop=True)
@@ -2707,7 +1962,7 @@ def render_jump_baseline_delta_table(baseline_df: pd.DataFrame):
     def _style_signal(column: pd.Series) -> list[str]:
         styles: list[str] = []
         for idx, _ in enumerate(column):
-            bg, fg = signal_palette.get(signal_values.iloc[idx], ("rgba(112,140,159,0.16)", "#41515E"))
+            bg, fg = signal_palette.get(signal_values.iloc[idx], ("#EFECE9", "#544E4A"))
             styles.append(f"background-color: {bg}; color: {fg}; font-weight: 700;")
         return styles
 
@@ -3595,14 +2850,6 @@ def _render_hoy_load_table(rows: list[dict[str, object]], columns: list[str]) ->
         body.append(f"<tr>{''.join(cells)}</tr>")
     st.markdown(
         f"""
-<style>
-table.hoy-load {{width:100%;border-collapse:collapse;font-size:0.86rem;table-layout:auto;}}
-table.hoy-load th {{text-align:left;color:#5A595B;font-weight:600;border-bottom:1px solid rgba(13,60,94,0.15);padding:0.35rem 0.45rem;}}
-table.hoy-load td {{padding:0.35rem 0.45rem;border-bottom:1px solid rgba(13,60,94,0.07);vertical-align:top;overflow-wrap:anywhere;}}
-table.hoy-load td.span {{color:#41515E;background:rgba(112,140,159,0.08);}}
-table.hoy-load td.pos {{color:#2F6C47;font-weight:700;}}
-table.hoy-load td.neg {{color:#8A2F2F;font-weight:700;}}
-</style>
 <table class="hoy-load" data-table="hoy-carga-semanal"><thead><tr>{head}</tr></thead><tbody>{''.join(body)}</tbody></table>
 """,
         unsafe_allow_html=True,
@@ -3833,28 +3080,13 @@ _overview_completion_snapshot = cached_derived("overview_completion_snapshot", _
 
 
 def render_overview_card(title: str, value: str, detail: str, tone: str = "neutral") -> None:
-    palette = {
-        "success": C["green"],
-        "warning": C["yellow"],
-        "danger": C["red"],
-        "info": C["blue"],
-        "neutral": C["navy"],
-    }
-    accent = palette.get(tone, C["navy"])
+    tone_class = tone if tone in {"success", "warning", "danger", "info"} else "neutral"
     st.markdown(
         f"""
-<div style="
-  background:{C["card"]};
-  border:1px solid {C["border"]};
-  border-top:3px solid {accent};
-  border-radius:8px;
-  padding:0.95rem 1rem;
-  min-height:126px;
-  margin-bottom:0.85rem;
-">
-  <div style="font-family:'Barlow Condensed',sans-serif;font-size:0.75rem;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:{C["muted"]};margin-bottom:0.42rem;">{html.escape(title)}</div>
-  <div style="font-family:'DM Mono',monospace;font-size:1.55rem;line-height:1.08;color:{C["white"]};margin-bottom:0.48rem;">{html.escape(str(value))}</div>
-  <div style="font-size:0.86rem;line-height:1.45;color:{C["gray"]};">{html.escape(detail)}</div>
+<div class="th-card th-card--{tone_class}">
+  <div class="th-eyebrow">{html.escape(title)}</div>
+  <div class="th-card-value">{html.escape(str(value))}</div>
+  <div class="th-card-detail">{html.escape(detail)}</div>
 </div>
 """,
         unsafe_allow_html=True,
@@ -5761,15 +4993,15 @@ def _decision_volume_distribution(
         for label in [external_labels[column] for column in category_columns]:
             z_value = pd.to_numeric(pd.Series([zscore_df.loc[idx, label]]), errors="coerce").iloc[0]
             if pd.isna(z_value):
-                style_frame.loc[idx, label] = "background-color: rgba(112,140,159,0.10); color:#41515E;"
+                style_frame.loc[idx, label] = "background-color: #EFECE9; color:#544E4A;"
             elif z_value > 1.0:
                 style_frame.loc[idx, label] = "background-color: rgba(79,201,126,0.26); color:#1D4F33; font-weight:700;"
             elif z_value >= 0:
-                style_frame.loc[idx, label] = "background-color: rgba(79,201,126,0.14); color:#2F6C47; font-weight:700;"
+                style_frame.loc[idx, label] = "background-color: #E2F0EA; color:#2F6B52; font-weight:700;"
             elif z_value >= -1.0:
-                style_frame.loc[idx, label] = "background-color: rgba(232,200,74,0.18); color:#7A6213; font-weight:700;"
+                style_frame.loc[idx, label] = "background-color: #F6ECDA; color:#7A5618; font-weight:700;"
             else:
-                style_frame.loc[idx, label] = "background-color: rgba(217,79,79,0.18); color:#8A2F2F; font-weight:700;"
+                style_frame.loc[idx, label] = "background-color: #F6E2E2; color:#8F2C2C; font-weight:700;"
     volume_captions: list[str] = []
 
     for column in category_columns:
@@ -5851,12 +5083,12 @@ def _decision_pending_evaluations(
 def render_decision_panel(decision_eval_source: str):
     """Bloques semanales de decision; la fuente de evaluacion la elige Hoy (un solo selector)."""
     status_palette = {
-        "Regular": ("rgba(79,201,126,0.16)", "#2F6C47"),
-        "Bajo": ("rgba(232,200,74,0.18)", "#7A6213"),
-        "Sin registro": ("rgba(217,79,79,0.16)", "#8A2F2F"),
-        "Urgente": ("rgba(217,79,79,0.16)", "#8A2F2F"),
-        "Pendiente": ("rgba(232,200,74,0.18)", "#7A6213"),
-        "Al dia": ("rgba(79,201,126,0.16)", "#2F6C47"),
+        "Regular": ("#E2F0EA", "#2F6B52"),
+        "Bajo": ("#F6ECDA", "#7A5618"),
+        "Sin registro": ("#F6E2E2", "#8F2C2C"),
+        "Urgente": ("#F6E2E2", "#8F2C2C"),
+        "Pendiente": ("#F6ECDA", "#7A5618"),
+        "Al dia": ("#E2F0EA", "#2F6B52"),
     }
     external_labels = {
         "strength_kg": "Strength kg",
@@ -5898,11 +5130,11 @@ def render_decision_panel(decision_eval_source: str):
         for value in series:
             text = str(value).strip()
             if text.startswith("+") or text == "↑":
-                styles.append("color:#2F6C47; font-weight:700;")
+                styles.append("color:#2F6B52; font-weight:700;")
             elif text.startswith("-") or text == "↓":
-                styles.append("color:#8A2F2F; font-weight:700;")
+                styles.append("color:#8F2C2C; font-weight:700;")
             else:
-                styles.append("color:#41515E; font-weight:700;")
+                styles.append("color:#544E4A; font-weight:700;")
         return styles
 
     def _missing_sessions_text(row: pd.Series) -> str:
@@ -6116,7 +5348,7 @@ def render_decision_panel(decision_eval_source: str):
                 x=variation_df["load_model_prev"],
                 orientation="h",
                 name="Semana anterior",
-                marker_color="rgba(112,140,159,0.40)",
+                marker_color="#C4BDB6",
             )
         )
         fig_variation.add_trace(
@@ -6126,7 +5358,7 @@ def render_decision_panel(decision_eval_source: str):
                 orientation="h",
                 name="Semana actual",
                 marker_color=[
-                    "#0D3C5E" if comparable else "rgba(112,140,159,0.25)"
+                    "#001843" if comparable else "#E0DBD6"
                     for comparable in variation_df["comparable"]
                 ],
             )
@@ -6251,9 +5483,9 @@ def render_decision_panel(decision_eval_source: str):
                     customdata=scatter_df.apply(_missing_sessions_text, axis=1),
                     marker=dict(
                         size=scatter_df["sessions_done"].fillna(0).astype(float) * 6 + 10,
-                        color="#0D3C5E",
+                        color="#001843",
                         symbol=["circle" if frac <= 0 else "circle-open" for frac in scatter_df["missing_frac"]],
-                        line=dict(color="rgba(34,31,32,0.28)", width=1),
+                        line=dict(color="rgba(22,19,20,0.28)", width=1),
                     ),
                     hovertemplate=(
                         "<b>%{text}</b><br>"
@@ -6264,14 +5496,14 @@ def render_decision_panel(decision_eval_source: str):
                     ),
                 )
             )
-            fig_scatter.add_vline(x=x_median, line_dash="dash", line_color="rgba(112,140,159,0.55)")
-            fig_scatter.add_hline(y=y_median, line_dash="dash", line_color="rgba(112,140,159,0.55)")
+            fig_scatter.add_vline(x=x_median, line_dash="dash", line_color="#968F89")
+            fig_scatter.add_hline(y=y_median, line_dash="dash", line_color="#968F89")
             x_min = float(scatter_df["load_model"].min())
             x_max = float(scatter_df["load_model"].max())
             y_min = float(scatter_df["Wellness_mean"].min())
             y_max = float(scatter_df["Wellness_mean"].max())
             # Cuadrantes descriptivos (medianas del grupo), sin semaforo.
-            quadrant_font = dict(color="#41515E")
+            quadrant_font = dict(color="#544E4A")
             fig_scatter.add_annotation(x=x_max, y=y_min, text="más carga · menos bienestar", showarrow=False, font=quadrant_font)
             fig_scatter.add_annotation(x=x_max, y=y_max, text="más carga · más bienestar", showarrow=False, font=quadrant_font)
             fig_scatter.add_annotation(x=x_min, y=y_min, text="menos carga · menos bienestar", showarrow=False, font=quadrant_font)
@@ -7402,7 +6634,7 @@ def _render_athlete_summary_tab(ath_p: str) -> None:
 
             if is_rtp:
                 st.markdown(
-                    "<span style='background-color:#C4A464;color:#1D1B16;padding:2px 10px;"
+                    "<span style='background-color:#F6ECDA;color:#7A5618;padding:2px 10px;"
                     "border-radius:12px;font-size:0.85em;font-weight:600;'>🔶 RTP</span>",
                     unsafe_allow_html=True,
                 )
@@ -7821,8 +7053,8 @@ def _render_team_rankings_tab(jdf: pd.DataFrame | None, team_eval_source: str) -
                 y=rank_df.index.tolist(),
                 colorscale=[
                     [0.0, "#B56B73"], [0.35, "#C88759"],
-                    [0.5, "#EEF1F4"], [0.7, "#708C9F"],
-                    [1.0, "#0D3C5E"]
+                    [0.5, "#EFECE9"], [0.7, "#3D6485"],
+                    [1.0, "#001843"]
                 ],
                 zmid=0,
                 text=np.round(rank_df.values, 2),

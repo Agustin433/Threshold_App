@@ -1,7 +1,55 @@
+# Tema Threshold (Streamlit 1.66). Lo que se puede decir aca no va en CSS:
+# colores, bordes, radios y fuentes salen de estas opciones nativas. El CSS de
+# modules/ui_theme.py solo cubre lo que el tema nativo no alcanza.
+#
+# Tokens: navy #001843 / #0a2452 / #114165 · acento #123f61 · fondo #f7f7f7 ·
+# tarjeta #ffffff · hundido #efece9 · bordes #e0dbd6 / #c4bdb6 ·
+# texto #161314 / #544e4a / #716a65 · ok #2f6b52 · alerta #9c6f22 ·
+# peligro #8f2c2c · radios 4 / 8 / 16 px.
+
 [theme]
 base = "light"
-primaryColor = "#0D3C5E"
-backgroundColor = "#F4F6F8"
-secondaryBackgroundColor = "#EEF1F4"
-textColor = "#221F20"
-font = "sans serif"
+primaryColor = "#123f61"
+backgroundColor = "#f7f7f7"
+secondaryBackgroundColor = "#efece9"
+textColor = "#161314"
+linkColor = "#123f61"
+borderColor = "#e0dbd6"
+showWidgetBorder = true
+showSidebarBorder = true
+baseRadius = "4px"
+buttonRadius = "4px"
+dataframeBorderColor = "#e0dbd6"
+dataframeHeaderBackgroundColor = "#efece9"
+dataframeHeaderTextColor = "#544e4a"
+
+# Fuentes: Public Sans (texto), Archivo Black (titulos), IBM Plex Mono (datos).
+font = "Public Sans:https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700&display=swap"
+headingFont = "Archivo Black:https://fonts.googleapis.com/css2?family=Archivo+Black&display=swap"
+headingFontWeights = 400
+codeFont = "IBM Plex Mono:https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&display=swap"
+
+# Semanticos (st.success / st.warning / st.error / st.info y badges).
+greenColor = "#2f6b52"
+greenBackgroundColor = "#e2f0ea"
+greenTextColor = "#2f6b52"
+yellowColor = "#9c6f22"
+yellowBackgroundColor = "#f6ecda"
+yellowTextColor = "#7a5618"
+orangeColor = "#9c6f22"
+orangeBackgroundColor = "#f6ecda"
+orangeTextColor = "#7a5618"
+redColor = "#8f2c2c"
+redBackgroundColor = "#f6e2e2"
+redTextColor = "#8f2c2c"
+blueColor = "#123f61"
+blueBackgroundColor = "#dbe6ee"
+blueTextColor = "#0d2f49"
+grayColor = "#716a65"
+grayBackgroundColor = "#efece9"
+grayTextColor = "#544e4a"
+
+[theme.sidebar]
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f7f7f7"
+borderColor = "#e0dbd6"
