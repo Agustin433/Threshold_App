@@ -188,6 +188,13 @@ THEME_CSS = f"""
   line-height: 1.3;
   color: var(--th-ink);
 }}
+/* Dentro de un expander el titulo ya esta en el rotulo: se oculta solo a la
+   vista (sigue en el markup para lectores de pantalla). */
+.subsection-shell--in-expander {{ margin-top: 0; }}
+.subsection-shell--in-expander .subsection-title {{
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
+}}
 .subsection-detail {{
   margin-top: 0.15rem;
   color: var(--th-ink-2);
@@ -265,6 +272,11 @@ THEME_CSS = f"""
 .th-card--danger {{ box-shadow: inset 0 3px 0 var(--th-danger); }}
 .th-card--info {{ box-shadow: inset 0 3px 0 var(--th-accent); }}
 
+.th-card-grid {{ display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 0.75rem; }}
+.th-card-grid .th-card {{ margin-bottom: 0; }}
+@media (max-width: 900px) {{ .th-card-grid {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }} }}
+@media (max-width: 560px) {{ .th-card-grid {{ grid-template-columns: 1fr; }} }}
+
 /* ── Tarjetas y notas propias ─────────────────────────────────────── */
 .th-note {{
   background: var(--th-card);
@@ -277,6 +289,14 @@ THEME_CSS = f"""
 .th-note-body {{ font-size: 0.92rem; line-height: 1.6; color: var(--th-ink); }}
 .th-note ul {{ margin: 0.6rem 0 0; padding: 0 0 0 1rem; color: var(--th-ink-2); }}
 .th-note-line {{ margin: 0 0 0.35rem; color: var(--th-ink); }}
+/* Destacado (Lectura integrada): tinta de acento, ancho de lectura. */
+.th-note--highlight {{
+  background: var(--th-accent-tint);
+  border-color: transparent;
+  max-width: 820px;
+  padding: 1.1rem 1.3rem;
+}}
+.th-note--highlight .th-note-body {{ font-size: 1rem; }}
 
 .th-alert {{
   background: var(--th-card);
@@ -358,8 +378,10 @@ table.hoy-load td.neg {{ color: var(--th-danger); font-weight: 600; }}
   padding: 0.35rem 0.25rem 0.1rem;
 }}
 
-/* Expander: titulo con peso de seccion. */
-.stExpander summary {{ font-weight: 600; }}
+/* Expanders: filas de detalle plegadas, como la maqueta (titulo + signo). */
+.stExpander details {{ background: var(--th-card); border-radius: var(--th-r-md); }}
+.stExpander summary {{ font-weight: 600; min-height: 44px; }}
+.stExpander summary p {{ font-size: 1rem; }}
 """
 
 

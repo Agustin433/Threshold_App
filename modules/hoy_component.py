@@ -1,0 +1,157 @@
+"""Hoy: panel navy de alertas + sRPE semanal (Streamlit Custom Components v2).
+
+Mismo patron que `journey_component`: corre en el DOM de la app, no en un
+iframe. Elegir una alerta cambia el panel en el cliente y NO vuelve a Python
+(no hay `setStateValue`), asi que no dispara reruns.
+
+No calcula nada: recibe las alertas ejecutivas ya elegidas por
+`select_executive_alerts` y las filas de sRPE de la tabla de carga semanal
+(`compare_weekly_load`), con los textos ya formateados.
+"""
+
+from __future__ import annotations
+
+import streamlit as st
+
+COMPONENT_NAME = "threshold_hoy_panel"
+
+_HTML = """
+<section class="hp-root" aria-label="Alertas priorizadas y sRPE semanal">
+  <div class="hp-split">
+    <div class="hp-alert" aria-live="polite">
+      <div class="hp-eyebrow"></div>
+      <h2 class="hp-name"></h2>
+      <p class="hp-title"></p>
+      <p class="hp-desc"></p>
+      <div class="hp-todo">
+        <div class="hp-todo-label">QUÉ HACER</div>
+        <p class="hp-action"></p>
+      </div>
+    </div>
+    <div class="hp-bars">
+      <div class="hp-legend"></div>
+      <ul class="hp-rows"></ul>
+      <p class="hp-empty"></p>
+    </div>
+  </div>
+  <div class="hp-rail" role="tablist" aria-label="Alertas ejecutivas"></div>
+</section>
+"""
+
+_CSS = """
+.hp-root { font-family: 'Public Sans', var(--st-font, sans-serif); background: #001843; color: #ffffff; border-radius: 16px; overflow: hidden; }
+.hp-split { display: flex; flex-wrap: wrap; }
+.hp-alert { flex: 0 1 380px; min-width: 260px; box-sizing: border-box; padding: 32px; display: flex; flex-direction: column; gap: 12px; }
+.hp-eyebrow, .hp-legend, .hp-todo-label { font-family: 'IBM Plex Mono', var(--st-code-font, monospace); font-size: 11px; letter-spacing: 0.08em; color: #dfe9f0; }
+.hp-eyebrow, .hp-todo-label { text-transform: uppercase; }
+.hp-name { margin: 0; font-family: 'Archivo Black', Impact, sans-serif; font-weight: 400; font-size: 34px; line-height: 1.05; color: #ffffff; overflow-wrap: anywhere; }
+.hp-title { margin: 0; font-size: 15px; font-weight: 600; color: #ffffff; }
+.hp-title:empty, .hp-desc:empty, .hp-empty:empty { display: none; }
+.hp-desc { margin: 0; font-size: 15px; line-height: 1.5; color: #dfe9f0; }
+.hp-todo { margin-top: auto; border-top: 1px solid #114165; padding-top: 14px; display: flex; flex-direction: column; gap: 8px; }
+.hp-todo[hidden] { display: none; }
+.hp-action { margin: 0; font-size: 15px; line-height: 1.5; color: #ffffff; }
+.hp-bars { flex: 1 1 400px; min-width: 0; box-sizing: border-box; padding: 32px; display: flex; flex-direction: column; gap: 6px; }
+.hp-legend { margin-bottom: 8px; line-height: 1.6; }
+.hp-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.hp-row { display: flex; align-items: center; gap: 12px; font-size: 12px; }
+.hp-row-name { flex: 0 0 120px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #dfe9f0; }
+.hp-row.on .hp-row-name { color: #ffffff; font-weight: 700; }
+.hp-track { flex: 1; min-width: 0; position: relative; height: 14px; }
+.hp-prev { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; background: rgba(223, 233, 240, 0.22); }
+.hp-cur { position: absolute; left: 0; top: 3px; bottom: 3px; border-radius: 2px; background: #4a86b0; }
+.hp-row.on .hp-cur { background: #ffffff; }
+.hp-val { flex: 0 0 auto; min-width: 44px; text-align: right; font-family: 'IBM Plex Mono', var(--st-code-font, monospace); color: #dfe9f0; }
+.hp-row.on .hp-val { color: #ffffff; }
+.hp-empty { margin: 0; font-size: 14px; color: #dfe9f0; }
+.hp-rail { display: flex; overflow-x: auto; border-top: 1px solid #114165; }
+.hp-rail:empty { display: none; }
+.hp-tab { flex: 1 0 auto; background: transparent; color: #dfe9f0; border: none; border-bottom: 2px solid transparent; padding: 14px 16px; min-height: 48px; cursor: pointer; font-size: 14px; white-space: nowrap; font-family: inherit; }
+.hp-tab .n { font-family: 'IBM Plex Mono', var(--st-code-font, monospace); font-size: 11px; margin-right: 6px; }
+.hp-tab[aria-selected="true"] { background: #0a2452; color: #ffffff; border-bottom-color: #ffffff; }
+.hp-tab:focus-visible { outline: 2px solid #ffffff; outline-offset: -4px; }
+@media (max-width: 640px) {
+  .hp-alert, .hp-bars { padding: 20px; }
+  .hp-name { font-size: 26px; }
+  .hp-row-name { flex-basis: 92px; }
+}
+"""
+
+_JS = """
+const instances = new WeakMap();
+
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+function render(inst) {
+  const root = inst.root, data = inst.data, alerts = data.alerts || [], i = inst.index;
+  const alert = alerts[i];
+  root.querySelector(".hp-eyebrow").textContent = alert
+    ? ["ALERTA " + (i + 1) + " DE " + alerts.length, alert.priority, alert.category].filter(Boolean).join(" · ")
+    : "ALERTAS";
+  root.querySelector(".hp-name").textContent = alert ? alert.athlete : (data.empty_title || "Sin alertas");
+  root.querySelector(".hp-title").textContent = alert ? alert.title : "";
+  root.querySelector(".hp-desc").textContent = alert ? alert.message : (data.empty_text || "");
+  root.querySelector(".hp-action").textContent = alert ? alert.action : "";
+  root.querySelector(".hp-todo").hidden = !(alert && alert.action);
+
+  const bars = data.bars || {}, rows = bars.rows || [];
+  root.querySelector(".hp-legend").textContent = bars.legend || "";
+  const list = root.querySelector(".hp-rows"); list.replaceChildren();
+  const max = Math.max(1, ...rows.map((r) => Math.max(r.cur || 0, r.prev || 0)));
+  const selected = alert ? alert.athlete : null;
+  rows.forEach((row) => {
+    const li = el("li", "hp-row" + (row.name === selected ? " on" : ""));
+    li.setAttribute("aria-label", row.aria);
+    const name = el("span", "hp-row-name", row.name); name.title = row.name;
+    const track = el("span", "hp-track"); track.setAttribute("aria-hidden", "true");
+    const prev = el("span", "hp-prev"); prev.style.width = (100 * (row.prev || 0) / max) + "%";
+    const cur = el("span", "hp-cur"); cur.style.width = (100 * (row.cur || 0) / max) + "%";
+    track.append(prev, cur);
+    li.append(name, track, el("span", "hp-val", row.cur_text));
+    list.appendChild(li);
+  });
+  root.querySelector(".hp-empty").textContent = rows.length ? "" : (bars.empty_text || "");
+
+  const rail = root.querySelector(".hp-rail"); rail.replaceChildren();
+  alerts.forEach((a, k) => {
+    const b = el("button", "hp-tab"); b.type = "button"; b.setAttribute("role", "tab");
+    b.setAttribute("aria-selected", String(k === i)); b.tabIndex = k === i ? 0 : -1;
+    b.appendChild(el("span", "n", (k < 9 ? "0" : "") + (k + 1)));
+    b.append(a.short || a.athlete);
+    b.onclick = () => { inst.index = k; render(inst); };
+    b.onkeydown = (e) => {
+      if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+      e.preventDefault();
+      inst.index = (k + (e.key === "ArrowRight" ? 1 : alerts.length - 1)) % alerts.length;
+      render(inst);
+      const tabs = root.querySelectorAll(".hp-tab"); if (tabs[inst.index]) tabs[inst.index].focus();
+    };
+    rail.appendChild(b);
+  });
+}
+
+export default function (component) {
+  const { data, parentElement } = component;
+  const root = parentElement.querySelector(".hp-root");
+  if (!root || !data) return;
+  let inst = instances.get(parentElement);
+  if (!inst) { inst = { root, index: 0 }; instances.set(parentElement, inst); }
+  inst.data = data;
+  const count = (data.alerts || []).length;
+  if (inst.index >= count) inst.index = 0;
+  render(inst);
+  return () => { instances.delete(parentElement); };
+}
+"""
+
+_HOY_PANEL = st.components.v2.component(COMPONENT_NAME, html=_HTML, css=_CSS, js=_JS)
+
+
+def render_hoy_panel(payload: dict, *, key: str = "hoy_panel") -> None:
+    """Dibuja el panel. El estado (alerta elegida) vive solo en el cliente."""
+    _HOY_PANEL(data=payload, key=key)

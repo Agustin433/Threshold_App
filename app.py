@@ -36,6 +36,7 @@ from modules.professional_summary import (
     neuromuscular_profile_view,
 )
 from modules.athlete_journey import build_athlete_journey_from_state
+from modules.hoy_component import render_hoy_panel
 from modules.journey_component import render_athlete_journey
 from modules.ui_theme import brand_icon_src, inject_theme
 from charts.athlete_charts import (
@@ -1599,10 +1600,13 @@ def render_module_header(title: str, subtitle: str, kicker: str = "Modulo", *, t
 """, unsafe_allow_html=True)
 
 
-def render_subsection_header(title: str, detail: str | None = None, kicker: str = "Seccion"):
+def render_subsection_header(title: str, detail: str | None = None, kicker: str = "Seccion", *, in_expander: bool = False):
+    """Encabezado de seccion. Dentro de un expander el titulo ya esta en el
+    rotulo: queda en el markup (lectores de pantalla) pero no se ve dos veces."""
     detail_html = f'<div class="subsection-detail">{detail}</div>' if detail else ""
+    shell_class = "subsection-shell subsection-shell--in-expander" if in_expander else "subsection-shell"
     st.markdown(f"""
-<div class="subsection-shell">
+<div class="{shell_class}">
   <div class="subsection-kicker">{kicker}</div>
   <div class="subsection-title">{title}</div>
   {detail_html}
@@ -1717,7 +1721,9 @@ def render_sidebar_status_panel(items: list[tuple[str, str, bool]]):
     )
 
 
-def render_report_note(title: str, summary: str, focuses: list[str] | None = None, kicker: str = "Interpretacion"):
+def render_report_note(
+    title: str, summary: str, focuses: list[str] | None = None, kicker: str = "Interpretacion", *, highlight: bool = False
+):
     focus_html = ""
     if focuses:
         items = "".join(f"<li>{html.escape(str(item))}</li>" for item in focuses)
@@ -1725,7 +1731,7 @@ def render_report_note(title: str, summary: str, focuses: list[str] | None = Non
 
     st.markdown(
         f"""
-<div class="th-note">
+<div class="th-note{' th-note--highlight' if highlight else ''}">
   <div class="th-eyebrow">{html.escape(kicker)}</div>
   <div class="th-note-title">{html.escape(title)}</div>
   <div class="th-note-body">{html.escape(summary)}</div>
@@ -2811,7 +2817,9 @@ def _render_hoy_load_table(rows: list[dict[str, object]], columns: list[str]) ->
     )
 
 
-def _render_registration_kpi(reference_date: object, allowed_athletes: set[str] | None = None) -> None:
+def _render_registration_kpi(
+    reference_date: object, allowed_athletes: set[str] | None = None, *, in_expander: bool = False
+) -> None:
     """KPI de registro: % RPE y % bienestar de 28 dias por atleta, de menor a mayor, sin semaforo."""
     table, team_pct = cached_derived_call(
         "team_registration_table",
@@ -2826,6 +2834,7 @@ def _render_registration_kpi(reference_date: object, allowed_athletes: set[str] 
         "Registro de RPE y bienestar",
         "últimos 28 días, sobre las sesiones completadas en TeamBuildr",
         kicker="Registro",
+        in_expander=in_expander,
     )
     if table.empty:
         st.caption("Sin sesiones completadas en Raw Workouts en los últimos 28 días.")
@@ -3035,17 +3044,24 @@ _overview_completion_snapshot = cached_derived("overview_completion_snapshot", _
 
 
 def render_overview_card(title: str, value: str, detail: str, tone: str = "neutral") -> None:
+    st.markdown(_overview_card_markup(title, value, detail, tone), unsafe_allow_html=True)
+
+
+def _overview_card_markup(title: str, value: str, detail: str, tone: str = "neutral") -> str:
     tone_class = tone if tone in {"success", "warning", "danger", "info"} else "neutral"
-    st.markdown(
-        f"""
-<div class="th-card th-card--{tone_class}">
-  <div class="th-eyebrow">{html.escape(title)}</div>
-  <div class="th-card-value">{html.escape(str(value))}</div>
-  <div class="th-card-detail">{html.escape(detail)}</div>
-</div>
-""",
-        unsafe_allow_html=True,
+    return (
+        f'<div class="th-card th-card--{tone_class}">'
+        f'<div class="th-eyebrow">{html.escape(title)}</div>'
+        f'<div class="th-card-value">{html.escape(str(value))}</div>'
+        f'<div class="th-card-detail">{html.escape(detail)}</div>'
+        "</div>"
     )
+
+
+def render_overview_cards(cards: list[tuple[str, str, str, str]]) -> None:
+    """Las senales de Hoy como una grilla de tarjetas (3 columnas, 1 en movil)."""
+    items = "".join(_overview_card_markup(title, value, detail, tone) for title, value, detail, tone in cards)
+    st.markdown(f'<div class="th-card-grid">{items}</div>', unsafe_allow_html=True)
 
 
 def _push_notice(kind: str, message: str) -> None:
@@ -5029,72 +5045,36 @@ def _decision_pending_evaluations(
     return pending_display
 
 
-def render_decision_panel(decision_eval_source: str):
-    """Bloques semanales de decision; la fuente de evaluacion la elige Hoy (un solo selector)."""
-    status_palette = {
-        "Regular": ("#E2F0EA", "#2F6B52"),
-        "Bajo": ("#F6ECDA", "#7A5618"),
-        "Sin registro": ("#F6E2E2", "#8F2C2C"),
-        "Urgente": ("#F6E2E2", "#8F2C2C"),
-        "Pendiente": ("#F6ECDA", "#7A5618"),
-        "Al dia": ("#E2F0EA", "#2F6B52"),
-    }
-    external_labels = {
-        "strength_kg": "Strength kg",
-        "plyo_contacts": "Plyo contacts",
-        "throws_mmss": "Lanzamientos MMSS",
-        "sprint_exposures": "Sprint exposures",
-        "iso_exposures": "ISO exposures",
-        "core_exposures": "Core exposures",
-        "olympic_exposures": "Olympic exposures",
-    }
+def _decision_normalize_weekly_frame(df: pd.DataFrame) -> pd.DataFrame:
+    if df is None or df.empty or "week_start" not in df.columns:
+        return pd.DataFrame() if df is None else df
+    result = df.copy()
+    result["week_start"] = pd.to_datetime(result["week_start"], errors="coerce").dt.normalize()
+    return result.dropna(subset=["week_start"])
 
-    def _normalize_weekly_frame(df: pd.DataFrame) -> pd.DataFrame:
-        if df is None or df.empty or "week_start" not in df.columns:
-            return pd.DataFrame() if df is None else df
-        result = df.copy()
-        result["week_start"] = pd.to_datetime(result["week_start"], errors="coerce").dt.normalize()
-        return result.dropna(subset=["week_start"])
 
-    def _week_slice(df: pd.DataFrame, week_start: pd.Timestamp | None) -> pd.DataFrame:
-        if week_start is None or df is None or df.empty or "week_start" not in df.columns:
-            return pd.DataFrame(columns=df.columns if df is not None else [])
-        result = _normalize_weekly_frame(df)
-        target = pd.Timestamp(week_start).normalize()
-        mask = pd.to_datetime(result["week_start"], errors="coerce").dt.normalize() == target
-        return result.loc[mask].copy()
+def _decision_week_slice(df: pd.DataFrame, week_start: pd.Timestamp | None) -> pd.DataFrame:
+    if week_start is None or df is None or df.empty or "week_start" not in df.columns:
+        return pd.DataFrame(columns=df.columns if df is not None else [])
+    result = _decision_normalize_weekly_frame(df)
+    target = pd.Timestamp(week_start).normalize()
+    mask = pd.to_datetime(result["week_start"], errors="coerce").dt.normalize() == target
+    return result.loc[mask].copy()
 
-    def _is_rtp_flag(value: object) -> bool:
-        return bool(value) and str(value).strip().lower() not in {"false", "nan", "none", "0", ""}
 
-    def _style_palette(series: pd.Series, palette: dict[str, tuple[str, str]]) -> list[str]:
-        styles: list[str] = []
-        for value in series:
-            bg, fg = palette.get(str(value), ("transparent", "inherit"))
-            styles.append(f"background-color: {bg}; color: {fg}; font-weight: 700;")
-        return styles
+def _decision_is_rtp_flag(value: object) -> bool:
+    return bool(value) and str(value).strip().lower() not in {"false", "nan", "none", "0", ""}
 
-    def _style_signed(series: pd.Series) -> list[str]:
-        styles: list[str] = []
-        for value in series:
-            text = str(value).strip()
-            if text.startswith("+") or text == "↑":
-                styles.append("color:#2F6B52; font-weight:700;")
-            elif text.startswith("-") or text == "↓":
-                styles.append("color:#8F2C2C; font-weight:700;")
-            else:
-                styles.append("color:#544E4A; font-weight:700;")
-        return styles
 
-    def _missing_sessions_text(row: pd.Series) -> str:
-        missing = int(pd.to_numeric(pd.Series([row.get("sessions_missing")]), errors="coerce").fillna(0).iloc[0])
-        done = int(pd.to_numeric(pd.Series([row.get("sessions_done")]), errors="coerce").fillna(0).iloc[0])
-        return f"{missing}/{done}" if missing > 0 else "-"
+def _decision_week_context(decision_eval_source: str, decision_contexto: str) -> dict[str, object]:
+    """Datos semanales de los bloques de Hoy, ya filtrados por Contexto.
 
-    def _format_week_range(week_start: pd.Timestamp) -> str:
-        week_end = pd.Timestamp(week_start) + pd.Timedelta(days=6)
-        return f"{week_start:%d/%m/%Y} - {week_end:%d/%m/%Y}"
-
+    Es el codigo que antes vivia al principio de `render_decision_panel`,
+    movido sin cambios para que el panel navy de Hoy lea las mismas filas que
+    la tabla de carga semanal. Sin widgets: el Contexto llega como argumento.
+    """
+    _normalize_weekly_frame = _decision_normalize_weekly_frame
+    _is_rtp_flag = _decision_is_rtp_flag
     ensure_load_state(ensure_base_state=False)
     weekly_summaries = st.session_state.weekly_summaries or {}
     weekly_load = _normalize_weekly_frame(weekly_summaries.get("weekly_load", pd.DataFrame()))
@@ -5108,13 +5088,9 @@ def render_decision_panel(decision_eval_source: str):
     # lista que el perfil: con una lista fija, un contexto nuevo no se podia
     # filtrar. ──
     profile_df_decision = st.session_state.athlete_profile_df
-    decision_contexto = st.selectbox(
-        "Contexto",
-        ["Todos", *CONTEXTO_OPTIONS],
-        key="decision_contexto_filter",
-    )
     athletes_registry_decision = known_athlete_names()
     allowed_athletes_decision: set[str] | None = None
+    unprofiled_count = 0
     athletes_with_profile_row: set[str] = set()
     if profile_df_decision is not None and not profile_df_decision.empty and "Athlete" in profile_df_decision.columns:
         athletes_with_profile_row = set(profile_df_decision["Athlete"].dropna())
@@ -5130,11 +5106,6 @@ def render_decision_panel(decision_eval_source: str):
             )
         allowed_athletes_decision = contexto_athletes
         unprofiled_count = len(set(athletes_registry_decision) - athletes_with_profile_row)
-        if unprofiled_count:
-            st.caption(
-                f"⚠️ {unprofiled_count} atleta(s) sin perfil no se muestran en este filtro. "
-                "Ver 'Todos' o completar su perfil."
-            )
         athletes_registry_decision = [a for a in athletes_registry_decision if a in allowed_athletes_decision]
 
     def _filter_athletes_decision(df: pd.DataFrame) -> pd.DataFrame:
@@ -5180,22 +5151,129 @@ def render_decision_panel(decision_eval_source: str):
         for week_value in current_weeks:
             week_label_flags[pd.Timestamp(week_value).normalize()] = True
     week_options = sorted(set(week_candidates), reverse=True)
+    return {
+        "weekly_load": weekly_load,
+        "weekly_wellness": weekly_wellness,
+        "weekly_external": weekly_external,
+        "weekly_team": weekly_team,
+        "jump_df": jump_df,
+        "profile_df_decision": profile_df_decision,
+        "athletes_registry_decision": athletes_registry_decision,
+        "allowed_athletes_decision": allowed_athletes_decision,
+        "unprofiled_count": unprofiled_count,
+        "rtp_athletes": rtp_athletes,
+        "week_options": week_options,
+        "week_label_flags": week_label_flags,
+    }
+
+
+def _decision_selected_week(context: dict[str, object], value: object) -> pd.Timestamp | None:
+    """La semana que muestra el selector "Semana": la elegida si sigue en las
+    opciones, si no la primera (lo mismo que hace el selectbox con index=0)."""
+    week_options = list(context["week_options"])
+    if not week_options:
+        return None
+    if value is not None:
+        try:
+            candidate = pd.Timestamp(value).normalize()
+        except (TypeError, ValueError):
+            candidate = None
+        if candidate is not None and candidate in week_options:
+            return candidate
+    return pd.Timestamp(week_options[0]).normalize()
+
+
+def render_decision_panel(decision_eval_source: str):
+    """Bloques semanales de decision; la fuente de evaluacion la elige Hoy (un solo selector)."""
+    status_palette = {
+        "Regular": ("#E2F0EA", "#2F6B52"),
+        "Bajo": ("#F6ECDA", "#7A5618"),
+        "Sin registro": ("#F6E2E2", "#8F2C2C"),
+        "Urgente": ("#F6E2E2", "#8F2C2C"),
+        "Pendiente": ("#F6ECDA", "#7A5618"),
+        "Al dia": ("#E2F0EA", "#2F6B52"),
+    }
+    external_labels = {
+        "strength_kg": "Strength kg",
+        "plyo_contacts": "Plyo contacts",
+        "throws_mmss": "Lanzamientos MMSS",
+        "sprint_exposures": "Sprint exposures",
+        "iso_exposures": "ISO exposures",
+        "core_exposures": "Core exposures",
+        "olympic_exposures": "Olympic exposures",
+    }
+
+    _week_slice = _decision_week_slice
+
+    def _style_palette(series: pd.Series, palette: dict[str, tuple[str, str]]) -> list[str]:
+        styles: list[str] = []
+        for value in series:
+            bg, fg = palette.get(str(value), ("transparent", "inherit"))
+            styles.append(f"background-color: {bg}; color: {fg}; font-weight: 700;")
+        return styles
+
+    def _style_signed(series: pd.Series) -> list[str]:
+        styles: list[str] = []
+        for value in series:
+            text = str(value).strip()
+            if text.startswith("+") or text == "↑":
+                styles.append("color:#2F6B52; font-weight:700;")
+            elif text.startswith("-") or text == "↓":
+                styles.append("color:#8F2C2C; font-weight:700;")
+            else:
+                styles.append("color:#544E4A; font-weight:700;")
+        return styles
+
+    def _missing_sessions_text(row: pd.Series) -> str:
+        missing = int(pd.to_numeric(pd.Series([row.get("sessions_missing")]), errors="coerce").fillna(0).iloc[0])
+        done = int(pd.to_numeric(pd.Series([row.get("sessions_done")]), errors="coerce").fillna(0).iloc[0])
+        return f"{missing}/{done}" if missing > 0 else "-"
+
+    def _format_week_range(week_start: pd.Timestamp) -> str:
+        week_end = pd.Timestamp(week_start) + pd.Timedelta(days=6)
+        return f"{week_start:%d/%m/%Y} - {week_end:%d/%m/%Y}"
+
+    # Contexto y Semana lado a lado. Los datos salen de _decision_week_context
+    # (el mismo codigo de antes, movido para que el panel navy lea lo mismo).
+    selector_contexto_col, selector_week_col = st.columns(2)
+    with selector_contexto_col:
+        decision_contexto = st.selectbox(
+            "Contexto",
+            ["Todos", *CONTEXTO_OPTIONS],
+            key="decision_contexto_filter",
+        )
+    decision_context = _decision_week_context(decision_eval_source, decision_contexto)
+    weekly_load = decision_context["weekly_load"]
+    weekly_wellness = decision_context["weekly_wellness"]
+    weekly_external = decision_context["weekly_external"]
+    jump_df = decision_context["jump_df"]
+    athletes_registry_decision = decision_context["athletes_registry_decision"]
+    allowed_athletes_decision = decision_context["allowed_athletes_decision"]
+    rtp_athletes = decision_context["rtp_athletes"]
+    week_options = decision_context["week_options"]
+    week_label_flags = decision_context["week_label_flags"]
 
     selected_week = None
     if week_options:
-        selected_week = st.selectbox(
-            "Semana",
-            week_options,
-            index=0,
-            format_func=lambda value: _format_week_label(
-                pd.Timestamp(value),
-                is_current_week=week_label_flags.get(pd.Timestamp(value).normalize(), False),
-            ),
-            key="decision_week",
-        )
+        with selector_week_col:
+            selected_week = st.selectbox(
+                "Semana",
+                week_options,
+                index=0,
+                format_func=lambda value: _format_week_label(
+                    pd.Timestamp(value),
+                    is_current_week=week_label_flags.get(pd.Timestamp(value).normalize(), False),
+                ),
+                key="decision_week",
+            )
     else:
         st.info("No hay resumenes semanales disponibles todavia.")
-
+    unprofiled_count = int(decision_context["unprofiled_count"])
+    if unprofiled_count:
+        st.caption(
+            f"⚠️ {unprofiled_count} atleta(s) sin perfil no se muestran en este filtro. "
+            "Ver 'Todos' o completar su perfil."
+        )
     selected_week = pd.Timestamp(selected_week).normalize() if selected_week is not None else None
     previous_week = selected_week - pd.Timedelta(days=7) if selected_week is not None else None
     selected_week_is_current = (
@@ -5214,291 +5292,302 @@ def render_decision_panel(decision_eval_source: str):
     current_wellness = _week_slice(weekly_wellness, selected_week)
     current_external = _week_slice(weekly_external, selected_week)
 
-    render_subsection_header(
-        "Carga semanal",
-        "sRPE, sesiones sin sRPE y ACWR como contexto (sin zonas de riesgo)",
-        kicker="Bloque 1",
-    )
-    if current_load.empty:
-        st.caption("Sin datos de sRPE para la semana seleccionada.")
-    else:
-        risk_df = compare_weekly_load(current_load, previous_load)
-        risk_df["delta_sRPE_text"] = risk_df["delta_sRPE"].map(
-            lambda value: f"{value:+.0f}" if pd.notna(value) else WEEKLY_NOT_COMPARABLE_TEXT
+    # Cada bloque va en un expander cerrado: el titulo queda en el rotulo y
+    # el encabezado interno solo lleva antetitulo y detalle (in_expander).
+    with st.expander("Carga semanal", expanded=False):
+        render_subsection_header(
+            "Carga semanal",
+            "sRPE, sesiones sin sRPE y ACWR como contexto (sin zonas de riesgo)",
+            kicker="Bloque 1",
+            in_expander=True,
         )
-        risk_df = risk_df.sort_values(["weekly_sRPE", "strain"], ascending=[False, False])
-        report_state = _current_report_state_snapshot()
-        columns = [
-            "Atleta", "sRPE semana (reportado)", "Delta sRPE", "Sesiones sin sRPE",
-            HOY_LOAD_SPAN_COLUMN, "Monotonía", "Strain",
-        ]
-        if selected_week_is_current:
-            columns.append(HOY_LOAD_READING_COLUMN)
-        hoy_rows: list[dict[str, object]] = []
-        for _, row in risk_df.iterrows():
-            name = str(row["Athlete"])
-            # Monotonia/strain: mismo texto y redondeo que el anexo; la semana
-            # en curso no tiene (Foster 1998: media/DE de 7 dias).
-            monotony_text, strain_text = week_monotony_strain(
-                report_state, name, selected_week, row.get("sessions_count")
-            )
-            # Semana cerrada: el ACWR a esa fecha, sin proyecciones.
-            acwr = _acwr_reading_for(name, reference_date, present=selected_week_is_current)
-            item: dict[str, object] = {
-                "Atleta": f"{name}  🔶 RTP" if name in rtp_athletes else name,
-                "sRPE semana (reportado)": f"{row['weekly_sRPE']:.0f}",
-                "Delta sRPE": row["delta_sRPE_text"],
-                "Sesiones sin sRPE": _missing_sessions_text(row),
-                HOY_LOAD_SPAN_COLUMN: acwr["display"],
-                "Monotonía": monotony_text,
-                "Strain": strain_text,
-                "_span": None,
-            }
-            if selected_week_is_current:
-                # La misma linea de carga que el ejecutivo del PDF profe.
-                readout = _load_readout_for(name)
-                item[HOY_LOAD_READING_COLUMN] = readout["load_line"] or "—"
-                if acwr["gated"] or readout["block"].code:
-                    # Bloqueado: el motivo una sola vez (la linea "Carga:" del PDF).
-                    item["_span"] = readout["load_line"] or acwr["display"]
-            elif acwr["gated"] and not _is_number_text(monotony_text) and not _is_number_text(strain_text):
-                message = str(acwr["text"])
-                if monotony_text not in (message, MONOTONY_OPEN_WEEK_TEXT) and not message.endswith(monotony_text):
-                    message += f" · Monotonía y strain: {monotony_text}"
-                item["_span"] = message
-            hoy_rows.append(item)
-        _render_hoy_load_table(hoy_rows, columns)
-        st.caption(ACWR_CONTEXT_HELP)
-        if (~risk_df["comparable"]).any():
-            st.caption(
-                f"{WEEKLY_NOT_COMPARABLE_TEXT}: esta semana o la anterior tiene sesiones entrenadas sin sRPE "
-                "(más de un tercio), así que la diferencia mediría huecos de reporte, no carga."
-            )
-        st.caption(RPE_COVERAGE_HELP)
-
-    _render_registration_kpi(reference_date, allowed_athletes_decision)
-
-    render_subsection_header("Variación semanal", "carga de cada atleta contra la semana anterior", kicker="Bloque 2")
-    if current_load.empty:
-        st.caption("Sin datos de sRPE para comparar contra la semana anterior.")
-    else:
-        # Barras con la carga del modelo (reportada + sesiones sin sRPE
-        # estimadas): con la carga reportada sola, una semana con huecos se
-        # veia como una baja de carga que no existio.
-        variation_df = compare_weekly_load(current_load, previous_load)
-        variation_df["Etiqueta"] = np.where(
-            variation_df["comparable"], variation_df["Athlete"], variation_df["Athlete"] + " *"
-        )
-        variation_df = variation_df.sort_values("delta_sRPE", ascending=False, na_position="last")
-        fig_variation = go.Figure()
-        fig_variation.add_trace(
-            go.Bar(
-                y=variation_df["Etiqueta"],
-                x=variation_df["load_model_prev"],
-                orientation="h",
-                name="Semana anterior",
-                marker_color="#C4BDB6",
-            )
-        )
-        fig_variation.add_trace(
-            go.Bar(
-                y=variation_df["Etiqueta"],
-                x=variation_df["load_model"],
-                orientation="h",
-                name="Semana actual",
-                marker_color=[
-                    "#001843" if comparable else "#E0DBD6"
-                    for comparable in variation_df["comparable"]
-                ],
-            )
-        )
-        fig_variation.update_layout(
-            barmode="group",
-            height=max(320, 38 * len(variation_df)),
-            margin=dict(l=24, r=24, t=32, b=24),
-            xaxis_title="sRPE semanal",
-            yaxis_title="Atleta",
-            legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0),
-        )
-        st.plotly_chart(fig_variation, width='stretch', key="decision_variation")
-
-        missing_count = int((pd.to_numeric(variation_df["missing_frac"], errors="coerce").fillna(0) > 0).sum())
-        avg_current = float(variation_df["weekly_sRPE"].mean()) if not variation_df.empty else 0.0
-        comparable_deltas = variation_df["delta_sRPE"].dropna()
-        excluded = int((~variation_df["comparable"]).sum())
-        c_var_1, c_var_2, c_var_3 = st.columns(3)
-        c_var_1.metric("Promedio sRPE equipo (reportado)", f"{avg_current:.0f}")
-        c_var_2.metric(
-            "Delta promedio vs semana anterior",
-            f"{float(comparable_deltas.mean()):+.0f}" if not comparable_deltas.empty else WEEKLY_NOT_COMPARABLE_TEXT,
-            help=f"Promedia solo atletas comparables; {excluded} excluido(s) por sesiones sin sRPE." if excluded else None,
-        )
-        c_var_3.metric("Atletas con sesiones sin sRPE", f"{missing_count}")
-        if excluded:
-            st.caption(
-                "Barras con carga reportada + sesiones sin sRPE estimadas. "
-                f"* {excluded} atleta(s) sin comparación válida (sesiones sin sRPE esta semana o la anterior)."
-            )
-
-    render_subsection_header("Perfiles de desarrollo", "atletas por cuadrante del mapa y por perfil de reactividad", kicker="Bloque 3")
-    if jump_df is None or jump_df.empty:
-        st.caption("Sin evaluaciones cargadas.")
-    else:
-        _render_development_profile_counts(
-            decision_eval_source,
-            allowed_athletes=allowed_athletes_decision,
-            reference_date=reference_date,
-        )
-
-    render_subsection_header("Distribución de volumen", "volumen de la semana contra la historia de cada atleta, por patrón", kicker="Bloque 4")
-    if current_external.empty:
-        st.caption("Sin datos de carga externa para la semana seleccionada.")
-    else:
-        heatmap_df, style_frame, volume_captions = cached_derived_call(
-            "decision_volume_distribution",
-            _decision_volume_distribution,
-            current_external,
-            weekly_external,
-            external_labels,
-        )
-        heatmap_styler = heatmap_df.style.apply(lambda _frame: style_frame, axis=None)
-        st.dataframe(heatmap_styler, width='stretch', hide_index=True)
-        for volume_caption in volume_captions:
-            st.caption(volume_caption)
-
-    render_subsection_header("Asistencia", "sesiones de la semana contra la semana anterior", kicker="Bloque 5")
-    if current_load.empty:
-        st.caption("Sin datos de sesiones para la semana seleccionada.")
-    else:
-        attendance_df = current_load.merge(
-            previous_load[["Athlete", "sessions_count"]].rename(columns={"sessions_count": "sessions_prev"}),
-            on="Athlete",
-            how="left",
-        )
-        attendance_df["sessions_prev"] = attendance_df["sessions_prev"].fillna(0).astype(int)
-        attendance_df["delta_sessions"] = attendance_df["sessions_count"].astype(int) - attendance_df["sessions_prev"].astype(int)
-        attendance_df["Estado"] = np.select(
-            [
-                attendance_df["sessions_count"] >= attendance_df["sessions_prev"],
-                (attendance_df["sessions_count"] < attendance_df["sessions_prev"]) & (attendance_df["sessions_count"] > 0),
-                attendance_df["sessions_count"] == 0,
-            ],
-            ["Regular", "Bajo", "Sin registro"],
-            default="Regular",
-        )
-        attendance_df = attendance_df.sort_values(["delta_sessions", "sessions_count"], ascending=[True, True])
-        attendance_display = pd.DataFrame(
-            {
-                "Atleta": attendance_df["Athlete"],
-                "Sesiones semana actual": attendance_df["sessions_count"].astype(int),
-                "Sesiones semana anterior": attendance_df["sessions_prev"].astype(int),
-                "Delta sesiones": attendance_df["delta_sessions"].map(lambda value: f"{int(value):+d}"),
-                "Estado": attendance_df["Estado"],
-            }
-        )
-        attendance_styler = (
-            attendance_display.style
-            .apply(lambda series: _style_palette(series, status_palette), subset=["Estado"])
-            .apply(_style_signed, subset=["Delta sesiones"])
-        )
-        st.dataframe(attendance_styler, width='stretch', hide_index=True)
-
-    render_subsection_header("Wellness + carga", "bienestar medio contra carga de la semana", kicker="Bloque 6")
-    if current_load.empty or current_wellness.empty:
-        st.caption("Sin datos suficientes de wellness y carga para la semana seleccionada.")
-    else:
-        # Eje X = carga del modelo: con la reportada sola, un atleta que no
-        # cargo sus sRPE caia en "Fresco"/"Recuperacion" por una carga baja
-        # que no existio. Los que tienen sesiones sin sRPE van con marcador
-        # hueco: su ubicacion es estimada.
-        scatter_df = compare_weekly_load(current_load, None).merge(
-            current_wellness[["Athlete", "Wellness_mean", "wellness_compliance"]],
-            on="Athlete",
-            how="inner",
-        )
-        if scatter_df.empty:
-            st.caption("Sin coincidencias entre wellness y carga en la semana seleccionada.")
+        if current_load.empty:
+            st.caption("Sin datos de sRPE para la semana seleccionada.")
         else:
-            x_median = float(scatter_df["load_model"].median())
-            y_median = float(scatter_df["Wellness_mean"].median())
-            fig_scatter = go.Figure()
-            fig_scatter.add_trace(
-                go.Scatter(
-                    x=scatter_df["load_model"],
-                    y=scatter_df["Wellness_mean"],
-                    mode="markers+text",
-                    text=scatter_df["Athlete"],
-                    textposition="top center",
-                    customdata=scatter_df.apply(_missing_sessions_text, axis=1),
-                    marker=dict(
-                        size=scatter_df["sessions_done"].fillna(0).astype(float) * 6 + 10,
-                        color="#001843",
-                        symbol=["circle" if frac <= 0 else "circle-open" for frac in scatter_df["missing_frac"]],
-                        line=dict(color="rgba(22,19,20,0.28)", width=1),
-                    ),
-                    hovertemplate=(
-                        "<b>%{text}</b><br>"
-                        "sRPE semana (con estimadas): %{x:.0f}<br>"
-                        "Wellness medio: %{y:.2f}<br>"
-                        "Sesiones sin sRPE: %{customdata}<br>"
-                        "<extra></extra>"
-                    ),
+            risk_df = compare_weekly_load(current_load, previous_load)
+            risk_df["delta_sRPE_text"] = risk_df["delta_sRPE"].map(
+                lambda value: f"{value:+.0f}" if pd.notna(value) else WEEKLY_NOT_COMPARABLE_TEXT
+            )
+            risk_df = risk_df.sort_values(["weekly_sRPE", "strain"], ascending=[False, False])
+            report_state = _current_report_state_snapshot()
+            columns = [
+                "Atleta", "sRPE semana (reportado)", "Delta sRPE", "Sesiones sin sRPE",
+                HOY_LOAD_SPAN_COLUMN, "Monotonía", "Strain",
+            ]
+            if selected_week_is_current:
+                columns.append(HOY_LOAD_READING_COLUMN)
+            hoy_rows: list[dict[str, object]] = []
+            for _, row in risk_df.iterrows():
+                name = str(row["Athlete"])
+                # Monotonia/strain: mismo texto y redondeo que el anexo; la semana
+                # en curso no tiene (Foster 1998: media/DE de 7 dias).
+                monotony_text, strain_text = week_monotony_strain(
+                    report_state, name, selected_week, row.get("sessions_count")
+                )
+                # Semana cerrada: el ACWR a esa fecha, sin proyecciones.
+                acwr = _acwr_reading_for(name, reference_date, present=selected_week_is_current)
+                item: dict[str, object] = {
+                    "Atleta": f"{name}  🔶 RTP" if name in rtp_athletes else name,
+                    "sRPE semana (reportado)": f"{row['weekly_sRPE']:.0f}",
+                    "Delta sRPE": row["delta_sRPE_text"],
+                    "Sesiones sin sRPE": _missing_sessions_text(row),
+                    HOY_LOAD_SPAN_COLUMN: acwr["display"],
+                    "Monotonía": monotony_text,
+                    "Strain": strain_text,
+                    "_span": None,
+                }
+                if selected_week_is_current:
+                    # La misma linea de carga que el ejecutivo del PDF profe.
+                    readout = _load_readout_for(name)
+                    item[HOY_LOAD_READING_COLUMN] = readout["load_line"] or "—"
+                    if acwr["gated"] or readout["block"].code:
+                        # Bloqueado: el motivo una sola vez (la linea "Carga:" del PDF).
+                        item["_span"] = readout["load_line"] or acwr["display"]
+                elif acwr["gated"] and not _is_number_text(monotony_text) and not _is_number_text(strain_text):
+                    message = str(acwr["text"])
+                    if monotony_text not in (message, MONOTONY_OPEN_WEEK_TEXT) and not message.endswith(monotony_text):
+                        message += f" · Monotonía y strain: {monotony_text}"
+                    item["_span"] = message
+                hoy_rows.append(item)
+            _render_hoy_load_table(hoy_rows, columns)
+            st.caption(ACWR_CONTEXT_HELP)
+            if (~risk_df["comparable"]).any():
+                st.caption(
+                    f"{WEEKLY_NOT_COMPARABLE_TEXT}: esta semana o la anterior tiene sesiones entrenadas sin sRPE "
+                    "(más de un tercio), así que la diferencia mediría huecos de reporte, no carga."
+                )
+            st.caption(RPE_COVERAGE_HELP)
+
+    with st.expander("Registro de RPE y bienestar", expanded=False):
+        _render_registration_kpi(reference_date, allowed_athletes_decision, in_expander=True)
+
+    with st.expander("Variación semanal", expanded=False):
+        render_subsection_header("Variación semanal", "carga de cada atleta contra la semana anterior", kicker="Bloque 2", in_expander=True)
+        if current_load.empty:
+            st.caption("Sin datos de sRPE para comparar contra la semana anterior.")
+        else:
+            # Barras con la carga del modelo (reportada + sesiones sin sRPE
+            # estimadas): con la carga reportada sola, una semana con huecos se
+            # veia como una baja de carga que no existio.
+            variation_df = compare_weekly_load(current_load, previous_load)
+            variation_df["Etiqueta"] = np.where(
+                variation_df["comparable"], variation_df["Athlete"], variation_df["Athlete"] + " *"
+            )
+            variation_df = variation_df.sort_values("delta_sRPE", ascending=False, na_position="last")
+            fig_variation = go.Figure()
+            fig_variation.add_trace(
+                go.Bar(
+                    y=variation_df["Etiqueta"],
+                    x=variation_df["load_model_prev"],
+                    orientation="h",
+                    name="Semana anterior",
+                    marker_color="#C4BDB6",
                 )
             )
-            fig_scatter.add_vline(x=x_median, line_dash="dash", line_color="#968F89")
-            fig_scatter.add_hline(y=y_median, line_dash="dash", line_color="#968F89")
-            x_min = float(scatter_df["load_model"].min())
-            x_max = float(scatter_df["load_model"].max())
-            y_min = float(scatter_df["Wellness_mean"].min())
-            y_max = float(scatter_df["Wellness_mean"].max())
-            # Cuadrantes descriptivos (medianas del grupo), sin semaforo.
-            quadrant_font = dict(color="#544E4A")
-            fig_scatter.add_annotation(x=x_max, y=y_min, text="más carga · menos bienestar", showarrow=False, font=quadrant_font)
-            fig_scatter.add_annotation(x=x_max, y=y_max, text="más carga · más bienestar", showarrow=False, font=quadrant_font)
-            fig_scatter.add_annotation(x=x_min, y=y_min, text="menos carga · menos bienestar", showarrow=False, font=quadrant_font)
-            fig_scatter.add_annotation(x=x_min, y=y_max, text="menos carga · más bienestar", showarrow=False, font=quadrant_font)
-            fig_scatter.update_layout(
-                height=460,
+            fig_variation.add_trace(
+                go.Bar(
+                    y=variation_df["Etiqueta"],
+                    x=variation_df["load_model"],
+                    orientation="h",
+                    name="Semana actual",
+                    marker_color=[
+                        "#001843" if comparable else "#E0DBD6"
+                        for comparable in variation_df["comparable"]
+                    ],
+                )
+            )
+            fig_variation.update_layout(
+                barmode="group",
+                height=max(320, 38 * len(variation_df)),
                 margin=dict(l=24, r=24, t=32, b=24),
-                xaxis_title="sRPE semanal (reportado + sesiones sin sRPE estimadas)",
-                yaxis_title="Wellness medio",
+                xaxis_title="sRPE semanal",
+                yaxis_title="Atleta",
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0),
             )
-            st.plotly_chart(fig_scatter, width='stretch', key="decision_wellness_scatter")
-            if scatter_df["missing_frac"].gt(0).any():
-                st.caption("Marcador hueco: atleta con sesiones sin sRPE esta semana; su carga incluye sesiones estimadas.")
+            st.plotly_chart(fig_variation, width='stretch', key="decision_variation")
 
-            ratio_df = scatter_df.copy()
-            ratio_df["wellness_load_ratio"] = np.where(
-                ratio_df["load_model"].fillna(0).gt(0),
-                ratio_df["Wellness_mean"] / ratio_df["load_model"],
-                np.nan,
+            missing_count = int((pd.to_numeric(variation_df["missing_frac"], errors="coerce").fillna(0) > 0).sum())
+            avg_current = float(variation_df["weekly_sRPE"].mean()) if not variation_df.empty else 0.0
+            comparable_deltas = variation_df["delta_sRPE"].dropna()
+            excluded = int((~variation_df["comparable"]).sum())
+            c_var_1, c_var_2, c_var_3 = st.columns(3)
+            c_var_1.metric("Promedio sRPE equipo (reportado)", f"{avg_current:.0f}")
+            c_var_2.metric(
+                "Delta promedio vs semana anterior",
+                f"{float(comparable_deltas.mean()):+.0f}" if not comparable_deltas.empty else WEEKLY_NOT_COMPARABLE_TEXT,
+                help=f"Promedia solo atletas comparables; {excluded} excluido(s) por sesiones sin sRPE." if excluded else None,
             )
-            ratio_df = ratio_df.sort_values("wellness_load_ratio", ascending=True).head(3)
-            ratio_display = pd.DataFrame(
+            c_var_3.metric("Atletas con sesiones sin sRPE", f"{missing_count}")
+            if excluded:
+                st.caption(
+                    "Barras con carga reportada + sesiones sin sRPE estimadas. "
+                    f"* {excluded} atleta(s) sin comparación válida (sesiones sin sRPE esta semana o la anterior)."
+                )
+
+    with st.expander("Perfiles de desarrollo", expanded=False):
+        render_subsection_header("Perfiles de desarrollo", "atletas por cuadrante del mapa y por perfil de reactividad", kicker="Bloque 3", in_expander=True)
+        if jump_df is None or jump_df.empty:
+            st.caption("Sin evaluaciones cargadas.")
+        else:
+            _render_development_profile_counts(
+                decision_eval_source,
+                allowed_athletes=allowed_athletes_decision,
+                reference_date=reference_date,
+            )
+
+    with st.expander("Distribución de volumen", expanded=False):
+        render_subsection_header("Distribución de volumen", "volumen de la semana contra la historia de cada atleta, por patrón", kicker="Bloque 4", in_expander=True)
+        if current_external.empty:
+            st.caption("Sin datos de carga externa para la semana seleccionada.")
+        else:
+            heatmap_df, style_frame, volume_captions = cached_derived_call(
+                "decision_volume_distribution",
+                _decision_volume_distribution,
+                current_external,
+                weekly_external,
+                external_labels,
+            )
+            heatmap_styler = heatmap_df.style.apply(lambda _frame: style_frame, axis=None)
+            st.dataframe(heatmap_styler, width='stretch', hide_index=True)
+            for volume_caption in volume_captions:
+                st.caption(volume_caption)
+
+    with st.expander("Asistencia", expanded=False):
+        render_subsection_header("Asistencia", "sesiones de la semana contra la semana anterior", kicker="Bloque 5", in_expander=True)
+        if current_load.empty:
+            st.caption("Sin datos de sesiones para la semana seleccionada.")
+        else:
+            attendance_df = current_load.merge(
+                previous_load[["Athlete", "sessions_count"]].rename(columns={"sessions_count": "sessions_prev"}),
+                on="Athlete",
+                how="left",
+            )
+            attendance_df["sessions_prev"] = attendance_df["sessions_prev"].fillna(0).astype(int)
+            attendance_df["delta_sessions"] = attendance_df["sessions_count"].astype(int) - attendance_df["sessions_prev"].astype(int)
+            attendance_df["Estado"] = np.select(
+                [
+                    attendance_df["sessions_count"] >= attendance_df["sessions_prev"],
+                    (attendance_df["sessions_count"] < attendance_df["sessions_prev"]) & (attendance_df["sessions_count"] > 0),
+                    attendance_df["sessions_count"] == 0,
+                ],
+                ["Regular", "Bajo", "Sin registro"],
+                default="Regular",
+            )
+            attendance_df = attendance_df.sort_values(["delta_sessions", "sessions_count"], ascending=[True, True])
+            attendance_display = pd.DataFrame(
                 {
-                    "Atleta": ratio_df["Athlete"],
-                    "sRPE semana (con estimadas)": ratio_df["load_model"].round(0).astype(int),
-                    "Sesiones sin sRPE": ratio_df.apply(_missing_sessions_text, axis=1),
-                    "Wellness medio": ratio_df["Wellness_mean"].map(lambda value: f"{value:.2f}" if pd.notna(value) else "-"),
-                    "Ratio wellness/carga": ratio_df["wellness_load_ratio"].map(lambda value: f"{value:.4f}" if pd.notna(value) else "-"),
+                    "Atleta": attendance_df["Athlete"],
+                    "Sesiones semana actual": attendance_df["sessions_count"].astype(int),
+                    "Sesiones semana anterior": attendance_df["sessions_prev"].astype(int),
+                    "Delta sesiones": attendance_df["delta_sessions"].map(lambda value: f"{int(value):+d}"),
+                    "Estado": attendance_df["Estado"],
                 }
             )
-            st.dataframe(ratio_display, width='stretch', hide_index=True)
+            attendance_styler = (
+                attendance_display.style
+                .apply(lambda series: _style_palette(series, status_palette), subset=["Estado"])
+                .apply(_style_signed, subset=["Delta sesiones"])
+            )
+            st.dataframe(attendance_styler, width='stretch', hide_index=True)
 
-    render_subsection_header("Evaluaciones pendientes", "días desde la última evaluación (pendiente desde 30, urgente desde 60)", kicker="Bloque 7")
-    athletes_registry = athletes_registry_decision
-    if jump_df is None or jump_df.empty:
-        st.caption("Sin evaluaciones cargadas.")
-    else:
-        pending_display = cached_derived_call(
-            "decision_pending_evaluations",
-            _decision_pending_evaluations,
-            jump_df,
-            list(athletes_registry),
-            reference_date,
-        )
-        pending_styler = pending_display.style.apply(lambda series: _style_palette(series, status_palette), subset=["Prioridad"])
-        st.dataframe(pending_styler, width='stretch', hide_index=True)
+    with st.expander("Wellness + carga", expanded=False):
+        render_subsection_header("Wellness + carga", "bienestar medio contra carga de la semana", kicker="Bloque 6", in_expander=True)
+        if current_load.empty or current_wellness.empty:
+            st.caption("Sin datos suficientes de wellness y carga para la semana seleccionada.")
+        else:
+            # Eje X = carga del modelo: con la reportada sola, un atleta que no
+            # cargo sus sRPE caia en "Fresco"/"Recuperacion" por una carga baja
+            # que no existio. Los que tienen sesiones sin sRPE van con marcador
+            # hueco: su ubicacion es estimada.
+            scatter_df = compare_weekly_load(current_load, None).merge(
+                current_wellness[["Athlete", "Wellness_mean", "wellness_compliance"]],
+                on="Athlete",
+                how="inner",
+            )
+            if scatter_df.empty:
+                st.caption("Sin coincidencias entre wellness y carga en la semana seleccionada.")
+            else:
+                x_median = float(scatter_df["load_model"].median())
+                y_median = float(scatter_df["Wellness_mean"].median())
+                fig_scatter = go.Figure()
+                fig_scatter.add_trace(
+                    go.Scatter(
+                        x=scatter_df["load_model"],
+                        y=scatter_df["Wellness_mean"],
+                        mode="markers+text",
+                        text=scatter_df["Athlete"],
+                        textposition="top center",
+                        customdata=scatter_df.apply(_missing_sessions_text, axis=1),
+                        marker=dict(
+                            size=scatter_df["sessions_done"].fillna(0).astype(float) * 6 + 10,
+                            color="#001843",
+                            symbol=["circle" if frac <= 0 else "circle-open" for frac in scatter_df["missing_frac"]],
+                            line=dict(color="rgba(22,19,20,0.28)", width=1),
+                        ),
+                        hovertemplate=(
+                            "<b>%{text}</b><br>"
+                            "sRPE semana (con estimadas): %{x:.0f}<br>"
+                            "Wellness medio: %{y:.2f}<br>"
+                            "Sesiones sin sRPE: %{customdata}<br>"
+                            "<extra></extra>"
+                        ),
+                    )
+                )
+                fig_scatter.add_vline(x=x_median, line_dash="dash", line_color="#968F89")
+                fig_scatter.add_hline(y=y_median, line_dash="dash", line_color="#968F89")
+                x_min = float(scatter_df["load_model"].min())
+                x_max = float(scatter_df["load_model"].max())
+                y_min = float(scatter_df["Wellness_mean"].min())
+                y_max = float(scatter_df["Wellness_mean"].max())
+                # Cuadrantes descriptivos (medianas del grupo), sin semaforo.
+                quadrant_font = dict(color="#544E4A")
+                fig_scatter.add_annotation(x=x_max, y=y_min, text="más carga · menos bienestar", showarrow=False, font=quadrant_font)
+                fig_scatter.add_annotation(x=x_max, y=y_max, text="más carga · más bienestar", showarrow=False, font=quadrant_font)
+                fig_scatter.add_annotation(x=x_min, y=y_min, text="menos carga · menos bienestar", showarrow=False, font=quadrant_font)
+                fig_scatter.add_annotation(x=x_min, y=y_max, text="menos carga · más bienestar", showarrow=False, font=quadrant_font)
+                fig_scatter.update_layout(
+                    height=460,
+                    margin=dict(l=24, r=24, t=32, b=24),
+                    xaxis_title="sRPE semanal (reportado + sesiones sin sRPE estimadas)",
+                    yaxis_title="Wellness medio",
+                )
+                st.plotly_chart(fig_scatter, width='stretch', key="decision_wellness_scatter")
+                if scatter_df["missing_frac"].gt(0).any():
+                    st.caption("Marcador hueco: atleta con sesiones sin sRPE esta semana; su carga incluye sesiones estimadas.")
+
+                ratio_df = scatter_df.copy()
+                ratio_df["wellness_load_ratio"] = np.where(
+                    ratio_df["load_model"].fillna(0).gt(0),
+                    ratio_df["Wellness_mean"] / ratio_df["load_model"],
+                    np.nan,
+                )
+                ratio_df = ratio_df.sort_values("wellness_load_ratio", ascending=True).head(3)
+                ratio_display = pd.DataFrame(
+                    {
+                        "Atleta": ratio_df["Athlete"],
+                        "sRPE semana (con estimadas)": ratio_df["load_model"].round(0).astype(int),
+                        "Sesiones sin sRPE": ratio_df.apply(_missing_sessions_text, axis=1),
+                        "Wellness medio": ratio_df["Wellness_mean"].map(lambda value: f"{value:.2f}" if pd.notna(value) else "-"),
+                        "Ratio wellness/carga": ratio_df["wellness_load_ratio"].map(lambda value: f"{value:.4f}" if pd.notna(value) else "-"),
+                    }
+                )
+                st.dataframe(ratio_display, width='stretch', hide_index=True)
+
+    with st.expander("Evaluaciones pendientes", expanded=False):
+        render_subsection_header("Evaluaciones pendientes", "días desde la última evaluación (pendiente desde 30, urgente desde 60)", kicker="Bloque 7", in_expander=True)
+        athletes_registry = athletes_registry_decision
+        if jump_df is None or jump_df.empty:
+            st.caption("Sin evaluaciones cargadas.")
+        else:
+            pending_display = cached_derived_call(
+                "decision_pending_evaluations",
+                _decision_pending_evaluations,
+                jump_df,
+                list(athletes_registry),
+                reference_date,
+            )
+            pending_styler = pending_display.style.apply(lambda series: _style_palette(series, status_palette), subset=["Prioridad"])
+            st.dataframe(pending_styler, width='stretch', hide_index=True)
 
 
 # Las dos vistas de evaluaciones comparten implementacion y difieren solo en
@@ -5567,8 +5656,102 @@ active_view_render_started_at = time.perf_counter()
 # ─────────────────────────────────────────────────────────────────────
 # TAB: OVERVIEW (Hoy = Overview + Decision)
 # ─────────────────────────────────────────────────────────────────────
-def _render_hoy_signals(overview_eval_source: str) -> dict[str, object]:
-    """Senales ejecutivas, alertas priorizadas y lectura integrada (ex Overview)."""
+HOY_WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
+
+
+def _hoy_high_priority_athletes(alert_feed: list[dict[str, object]]) -> int:
+    """Conteo del titulo de Hoy: atletas distintos con alguna alerta de prioridad alta."""
+    return len({
+        str(alert.get("athlete")).strip()
+        for alert in alert_feed or []
+        if alert.get("severity") == "danger" and str(alert.get("athlete") or "").strip()
+    })
+
+
+def _hoy_title(high_count: int) -> tuple[str, str]:
+    """Titulo en dos tonos de Hoy (el punto del primer tono lo pone el CSS)."""
+    if high_count <= 0:
+        return "Sin alertas altas", "Antes de entrenar."
+    noun = "atleta" if high_count == 1 else "atletas"
+    return f"{high_count} {noun} para mirar", "Antes de entrenar."
+
+
+def _short_athlete_name(name: str) -> str:
+    parts = str(name).split()
+    return f"{parts[0][0]}. {' '.join(parts[1:])}" if len(parts) > 1 and parts[0] else str(name)
+
+
+def _hoy_panel_payload(executive_alerts: list[dict[str, object]], eval_source: str) -> dict[str, object]:
+    """Datos del panel navy: las alertas ejecutivas y el sRPE de la tabla de carga semanal.
+
+    El sRPE sale de las mismas filas que el Bloque 1 (`_decision_week_context`
+    + `compare_weekly_load`, mismo Contexto y misma Semana que los selectores
+    de abajo, ordenadas igual). No hay calculos nuevos: solo formato.
+    """
+    alerts = []
+    for alert in executive_alerts or []:
+        severity = str(alert.get("severity", "info"))
+        raw_category = str(alert.get("category", "alert"))
+        athlete = str(alert.get("athlete") or "Equipo")
+        alerts.append({
+            "athlete": athlete,
+            "short": _short_athlete_name(athlete),
+            "priority": f"Prioridad {ALERT_SEVERITY_LABELS.get(severity, 'Baja')}",
+            "category": ALERT_CATEGORY_LABELS.get(raw_category, raw_category.replace("_", " ").capitalize()),
+            "title": str(alert.get("title", "")),
+            "message": str(alert.get("message", "")),
+            "action": str(alert.get("action", "")),
+        })
+
+    contexto = st.session_state.get("decision_contexto_filter", "Todos")
+    if contexto not in ("Todos", *CONTEXTO_OPTIONS):
+        contexto = "Todos"
+    context = _decision_week_context(eval_source, contexto)
+    selected_week = _decision_selected_week(context, st.session_state.get("decision_week"))
+    rows: list[dict[str, object]] = []
+    legend = "sRPE semanal reportado: sin semanas cargadas."
+    if selected_week is not None:
+        is_current = bool(context["week_label_flags"].get(selected_week, False))
+        previous_week = selected_week - pd.Timedelta(days=7)
+        current_load = _decision_week_slice(context["weekly_load"], selected_week)
+        previous_load = _decision_week_slice(context["weekly_load"], previous_week)
+        week_text = _format_week_label(selected_week, is_current_week=is_current)
+        legend = (
+            f"sRPE semanal reportado · barra fuerte: {week_text} · "
+            f"barra clara: semana anterior ({_format_week_label(previous_week)})"
+        )
+        if not current_load.empty:
+            risk_df = compare_weekly_load(current_load, previous_load)
+            risk_df = risk_df.sort_values(["weekly_sRPE", "strain"], ascending=[False, False])
+            for _, row in risk_df.iterrows():
+                current = float(row["weekly_sRPE"])
+                previous = float(row["weekly_sRPE_prev"])
+                rows.append({
+                    "name": str(row["Athlete"]),
+                    "cur": current,
+                    "prev": previous,
+                    "cur_text": f"{current:.0f}",
+                    "aria": f"{row['Athlete']}: {current:.0f} UA en {week_text}; {previous:.0f} UA la semana anterior.",
+                })
+    return {
+        "alerts": alerts,
+        "empty_title": "Sin alertas",
+        "empty_text": "Sin alertas ejecutivas activas; profundizar segun la decision del dia.",
+        "bars": {"legend": legend, "rows": rows, "empty_text": "Sin datos de sRPE para la semana seleccionada."},
+    }
+
+
+def _render_hoy_alert_panel(executive_alerts: list[dict[str, object]], eval_source: str) -> bool:
+    """Panel navy (componente del cliente). Devuelve False si no se pudo dibujar."""
+    try:
+        render_hoy_panel(_hoy_panel_payload(executive_alerts, eval_source), key="hoy_panel")
+    except Exception:
+        return False
+    return True
+
+
+def _render_hoy_signals(overview_eval_source: str, header_slot=None) -> dict[str, object]:
+    """Titulo, panel navy, senales ejecutivas, lectura integrada y alertas priorizadas (ex Overview)."""
     rdf = st.session_state.rpe_df
     wdf = st.session_state.wellness_df
     maxes_df = st.session_state.maxes_df
@@ -5683,6 +5866,18 @@ def _render_hoy_signals(overview_eval_source: str) -> dict[str, object]:
             eval_detail = f"Última toma · {eval_athletes} atleta(s) · hace {days_since_eval} día(s)."
             eval_tone = "success" if days_since_eval <= 30 else "warning" if days_since_eval <= 60 else "danger"
 
+    # Titulo de la vista: cuantos atletas tienen una alerta de prioridad alta.
+    title, title_2 = _hoy_title(_hoy_high_priority_athletes(overview_alert_feed))
+    today = app_today()
+    kicker = " · ".join([
+        "Hoy",
+        f"{HOY_WEEKDAYS[today.weekday()]} {today:%d/%m}",
+        f"evaluaciones: {SOURCE_LABELS.get(overview_eval_source, overview_eval_source)}",
+    ])
+    with (header_slot if header_slot is not None else st.container()):
+        render_module_header(title, "", kicker=kicker, title_2=title_2)
+    panel_ok = _render_hoy_alert_panel(overview_executive_alerts, overview_eval_source)
+
     render_subsection_header("Señales ejecutivas", "seis indicadores para decidir qué mirar ahora", kicker="Ahora")
     executive_cards = [
         ("Fuentes cargadas", f"{loaded_sources}/{len(status_items)}", source_inventory_detail, source_inventory_tone),
@@ -5692,18 +5887,7 @@ def _render_hoy_signals(overview_eval_source: str) -> dict[str, object]:
         ("Wellness", wellness_value, wellness_detail, wellness_tone),
         ("Evaluaciones", eval_value, eval_detail, eval_tone),
     ]
-    for chunk in (executive_cards[:3], executive_cards[3:]):
-        cols = st.columns(len(chunk))
-        for col, (title, value, detail, tone) in zip(cols, chunk):
-            with col:
-                render_overview_card(title, value, detail, tone)
-
-    render_subsection_header("Alertas priorizadas", "las cinco alertas más importantes de la semana", kicker="Alertas")
-    render_product_alert_feed(
-        overview_executive_alerts,
-        max_items=5,
-        empty_text="Sin alertas ejecutivas activas; profundizar segun la decision del dia.",
-    )
+    render_overview_cards(executive_cards)
 
     overview_note = generate_module_insights(state_snapshot, "Todos").get("overview")
     if overview_note:
@@ -5719,6 +5903,27 @@ def _render_hoy_signals(overview_eval_source: str) -> dict[str, object]:
             summary,
             None,
             kicker="Resumen breve",
+            highlight=True,
+        )
+
+    # Con el panel navy dibujado, la lista queda plegada (version en texto);
+    # si el componente fallo, la lista de siempre se ve abierta.
+    if panel_ok:
+        with st.expander("Alertas priorizadas", expanded=False):
+            render_subsection_header(
+                "Alertas priorizadas", "las cinco alertas más importantes de la semana", kicker="Alertas", in_expander=True
+            )
+            render_product_alert_feed(
+                overview_executive_alerts,
+                max_items=5,
+                empty_text="Sin alertas ejecutivas activas; profundizar segun la decision del dia.",
+            )
+    else:
+        render_subsection_header("Alertas priorizadas", "las cinco alertas más importantes de la semana", kicker="Alertas")
+        render_product_alert_feed(
+            overview_executive_alerts,
+            max_items=5,
+            empty_text="Sin alertas ejecutivas activas; profundizar segun la decision del dia.",
         )
 
     return {"status_items": status_items, "rldf": rldf}
@@ -5746,15 +5951,13 @@ def _render_hoy_sources(status_items: list[tuple[str, bool]], rldf: pd.DataFrame
 @st.fragment
 def _render_hoy_view():
     """Hoy = Overview + Decision, con un solo selector de fuente de evaluacion."""
-    render_module_header(
-        "Hoy",
-        "señales, alertas y decisiones de la semana",
-        kicker="Panel diario",
-    )
+    # El titulo depende de las alertas, que dependen de la fuente elegida:
+    # se reserva arriba y se llena despues del selector.
+    header_slot = st.container()
     hoy_eval_source = render_evaluation_source_selector(
         "overview_eval_source", st.session_state.jump_df
     )
-    hoy_sources = _render_hoy_signals(hoy_eval_source)
+    hoy_sources = _render_hoy_signals(hoy_eval_source, header_slot=header_slot)
     render_decision_panel(hoy_eval_source)
     with st.expander("Fuentes cargadas", expanded=False):
         _render_hoy_sources(**hoy_sources)
