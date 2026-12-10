@@ -333,10 +333,6 @@ BRAND_ASSET_DIR = APP_ROOT / "assets" / "brand"
 
 _BRAND_ASSET_NAMES = {
     "icon": [
-        "untitled-1.png",
-        "untitled-1.jpg",
-        "untitled-1.jpeg",
-        "untitled-1.svg",
         "threshold-isotype.png",
         "threshold-isotype.jpg",
         "threshold-isotype.jpeg",
@@ -351,10 +347,6 @@ _BRAND_ASSET_NAMES = {
         "isotype.svg",
     ],
     "wordmark": [
-        "untitled-2.png",
-        "untitled-2.jpg",
-        "untitled-2.jpeg",
-        "untitled-2.svg",
         "threshold-wordmark.png",
         "threshold-wordmark.jpg",
         "threshold-wordmark.jpeg",
