@@ -268,7 +268,8 @@ class LowCoverageTest(_StoreCase):
     def test_no_acwr_number_with_thirty_percent(self) -> None:
         step = _step(self.journeys[LOW], "carga")
         node = _nodes(step)["ACWR"]
-        self.assertTrue(node.startswith("Registrá tu RPE en cada sesión"), node)
+        # PR X: el motivo del gate a su fecha (no el pedido de registro de hoy).
+        self.assertEqual(node, "RPE en 30% de las sesiones al 20/11 (6/20), mínimo 70%")
         self.assertIsNone(re.search(r"\b\d\.\d\d\b", node), node)
         self.assertIn("RPE registrado en 30% de las sesiones de 28 días (6 de 20)", " ".join(step["lines"]))
 

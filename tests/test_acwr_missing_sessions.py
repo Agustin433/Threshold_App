@@ -46,9 +46,11 @@ class AcwrMissingSessionsTest(unittest.TestCase):
         self.assertTrue(pd.isna(last["ACWR_EWMA"]))
         self.assertEqual(last["ACWR_Estado"], ACWR_STATUS_INCOMPLETE)
         self.assertEqual(last["Zona"], "Sin datos")
-        # PR S: el motivo es accionable (sesiones que faltan para el 70%).
-        # PR S: el modelo da el pedido; la proyeccion la agrega cada superficie.
-        self.assertEqual(acwr_unavailable_reason(last), "Registrá tu RPE en cada sesión")
+        # PR X: el motivo del gate a su fecha (cobertura de los 28 dias que
+        # terminan ese dia); el pedido de registro va en su propia linea.
+        self.assertRegex(
+            acwr_unavailable_reason(last), r"^RPE en 25% de las sesiones al \d\d/\d\d \(4/16\), mínimo 70%$"
+        )
 
     def test_occasional_forgotten_session_is_imputed_close_to_true_value(self):
         full = _acwr(TRAINED).iloc[-1]
@@ -155,9 +157,11 @@ class ProfessionalReportUsesModelGateTest(unittest.TestCase):
         payload = report_generator._build_professional_load_tolerance_payload(state, "Ana Lopez", {})
         rows = dict(payload["rows"])
 
-        self.assertTrue(rows["ACWR EWMA"].startswith("No calculable"))
-        # PR S: el motivo dice cuantas sesiones faltan registrar para el 70%.
-        self.assertIn("Registrá tu RPE en cada sesión", rows["ACWR EWMA"])
+        # PR X: el motivo del gate a su fecha (el atleta dejo de entrenar el
+        # 02/10, asi que la fila empieza por eso y lleva el motivo como detalle).
+        self.assertIn("no calculable", rows["ACWR EWMA"].lower())
+        self.assertIn("RPE en 25% de las sesiones al", rows["ACWR EWMA"])
+        self.assertNotIn("Registrá tu RPE", rows["ACWR EWMA"])
         # PR W: el anexo no tiene fila "Zona ACWR" (el ACWR no tiene zonas).
         self.assertNotIn("Zona ACWR", rows)
         self.assertNotIn("Optimo", " ".join(rows.values()))

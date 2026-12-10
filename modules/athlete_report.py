@@ -618,9 +618,11 @@ def next_steps(
     audience: str,
     imtp_step: str | None = None,
     rpe_step: str | None = None,
+    training_active: bool = True,
 ) -> list[str]:
     """Hasta 2 proximos pasos. `rpe_step`: con cobertura de RPE < 70%, el pedido
-    con la proyeccion ("con N seguidas ves tu carga (~dd/mm)") (PR S)."""
+    con la proyeccion ("con N seguidas ves tu carga (~dd/mm)") (PR S).
+    `training_active=False` (14+ dias sin entrenar): no se pide registrar RPE."""
     keys: list[str] = []
     if has_evaluation and not has_comparison:
         keys.append(NEXT_STEP_FIRST_COMPARISON)
@@ -628,7 +630,7 @@ def next_steps(
         keys.append(NEXT_STEP_REEVALUATE)
     if imtp_step:
         keys.append(imtp_step)
-    if not load_available or rpe_step:
+    if training_active and (not load_available or rpe_step):
         keys.append(NEXT_STEP_RPE)
     if not wellness_available:
         keys.append(NEXT_STEP_WELLNESS)

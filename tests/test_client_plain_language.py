@@ -72,7 +72,7 @@ class ClientPlainLanguageTest(unittest.TestCase):
     def test_client_pdf_never_mentions_acwr_or_zones(self):
         state = green_state()
         with frozen_app_now(NOW):
-            evaluable, detail = report_generator._load_evaluability(state, ATHLETE)
+            evaluable, detail, _ = report_generator._load_evaluability(state, ATHLETE)
             self.assertTrue(evaluable, detail)  # el caso es el de produccion: carga evaluable
             zone = report_generator._latest_acwr_row(state, ATHLETE)["Zona"]
             pdf = report_generator.generate_visual_report_pdf(state, ATHLETE, "cliente")
@@ -107,8 +107,8 @@ class ConfidenceReasonTest(unittest.TestCase):
     def test_green_coverage_never_blames_partial_coverage(self):
         state = green_state()
         with frozen_app_now(NOW):
-            # PR W: RPE de 28 dias >= 70% (rpe_coverage), sin semaforo.
-            self.assertIsNone(report_generator._athlete_rpe_short(state, ATHLETE))
+            # PR X: la carga no esta bloqueada (motivo unico del gate).
+            self.assertEqual(report_generator.athlete_load_block(state, ATHLETE).code, "")
             pdf = report_generator.generate_visual_report_pdf(state, ATHLETE, "profe")
         text = pdf_text(pdf)
         self.assertIn("nivel de confianza baja", text)

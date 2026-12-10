@@ -8,6 +8,7 @@ app.py, by design).
 
 from __future__ import annotations
 
+from tests.test_dashboard_load_contract import _hoy_table
 import os
 import shutil
 import unittest
@@ -119,7 +120,7 @@ class DecisionPanelContextoFilterTest(unittest.TestCase):
             _seed_decision_fixture(store_dir)
             at = _run_decision_panel()
 
-            risk_df_todos = at.dataframe[0].value
+            risk_df_todos = _hoy_table(at)
             self.assertEqual(
                 set(risk_df_todos["Atleta"].str.replace("  🔶 RTP", "", regex=False)),
                 {"Ana Rtp", "Bruno Nortp", "Caro Gym", "Dani Sinperfil"},
@@ -129,7 +130,7 @@ class DecisionPanelContextoFilterTest(unittest.TestCase):
             ctx_select.set_value("Club").run()
             self.assertFalse(at.exception, at.exception)
 
-            risk_df_club = at.dataframe[0].value
+            risk_df_club = _hoy_table(at)
             club_athletes = set(risk_df_club["Atleta"].str.replace("  🔶 RTP", "", regex=False))
             self.assertEqual(club_athletes, {"Ana Rtp", "Bruno Nortp"})
             self.assertNotIn("Caro Gym", club_athletes)
@@ -149,7 +150,7 @@ class DecisionPanelRtpZoneThresholdTest(unittest.TestCase):
             _seed_decision_fixture(store_dir)
             at = _run_decision_panel()
 
-            risk_df = at.dataframe[0].value
+            risk_df = _hoy_table(at)
             rows_by_athlete = {
                 row["Atleta"].replace("  🔶 RTP", ""): row for _, row in risk_df.iterrows()
             }

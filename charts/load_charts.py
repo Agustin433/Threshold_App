@@ -25,13 +25,21 @@ def _theme_parts(theme: dict) -> tuple[dict, dict, str, str, dict]:
     return colors, layout, grid, grid_soft, legend
 
 
+SESSION_WITHOUT_RPE_LABEL = "Sesión sin RPE"
+
+
 def chart_acwr(
     acwr_df: pd.DataFrame,
     athlete: str,
+    missing_sessions: object = None,
     *,
     theme: dict,
 ) -> go.Figure:
     """sRPE diario y ACWR EWMA.
+
+    `missing_sessions`: dias con sesion en TeamBuildr y sin sRPE. Se marcan en
+    gris ("Sesión sin RPE"), como el anexo del PDF marca "Estimada (sin
+    sRPE)": no son dias de descanso.
 
     El ACWR va como linea de contexto, sin bandas de "riesgo" en ninguna
     superficie (dashboard ni PDF): el cociente acopla carga aguda y cronica y
@@ -51,6 +59,23 @@ def chart_acwr(
             hovertemplate="%{x|%d/%m}<br>sRPE: %{y:.0f} UA<extra></extra>",
         )
     )
+
+    missing = pd.DatetimeIndex(
+        pd.to_datetime(pd.Series(list(missing_sessions) if missing_sessions is not None else []), errors="coerce").dropna()
+    )
+    if len(missing):
+        fig.add_trace(
+            go.Scatter(
+                x=missing,
+                y=[0] * len(missing),
+                name=SESSION_WITHOUT_RPE_LABEL,
+                mode="markers",
+                yaxis="y2",
+                cliponaxis=False,
+                marker=dict(symbol="x", size=9, color=colors.get("gray", "#5A595B")),
+                hovertemplate="%{x|%d/%m}<br>Sesión en TeamBuildr sin RPE<extra></extra>",
+            )
+        )
 
     fig.add_trace(
         go.Scatter(
@@ -94,7 +119,7 @@ def chart_monotony_strain(w_df: pd.DataFrame, *, theme: dict) -> go.Figure:
         rows=2,
         cols=1,
         shared_xaxes=True,
-        subplot_titles=["Monotonia (umbral > 2.0)", "Strain semanal"],
+        subplot_titles=["Monotonía (semanas cerradas)", "Strain semanal"],
         vertical_spacing=0.12,
     )
 
@@ -114,7 +139,7 @@ def chart_monotony_strain(w_df: pd.DataFrame, *, theme: dict) -> go.Figure:
         y=monotony_high,
         line_dash="dash",
         line_color=colors["yellow"],
-        annotation_text="Limite Foster (2.0)",
+        annotation_text="referencia Foster 1998 (2.0)",
         row=1,
         col=1,
         annotation_font_color=colors["yellow"],
@@ -133,7 +158,7 @@ def chart_monotony_strain(w_df: pd.DataFrame, *, theme: dict) -> go.Figure:
     fig.update_layout(
         **layout,
         height=400,
-        title=dict(text="<b>Monotonia & Strain - Foster 2001</b>", font=dict(color=colors["navy"], size=13)),
+        title=dict(text="<b>Monotonía & Strain - Foster 1998</b>", font=dict(color=colors["navy"], size=13)),
         showlegend=False,
     )
     fig.update_annotations(font=dict(color=colors["gray"], size=11))
@@ -557,7 +582,7 @@ def chart_weekly_load(weekly_load_df: pd.DataFrame, athlete: str, *, theme: dict
         y=theme["monotony_high"],
         line_dash="dash",
         line_color=colors["yellow"],
-        annotation_text="Foster 2.0",
+        annotation_text="referencia Foster 1998 (2.0)",
         annotation_font_color=colors["yellow"],
     )
     fig.update_layout(

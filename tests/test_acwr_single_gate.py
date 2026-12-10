@@ -170,13 +170,18 @@ class SameAcwrEverywhereTest(_GateCase):
         self.assertNotIn("no se muestran", page_two)
 
     def test_low_coverage_is_blocked_in_every_view(self) -> None:
-        self.assertTrue(self.annex[LOW].startswith("No calculable (Registrá tu RPE en cada sesión"), self.annex[LOW])
+        # PR X: el motivo del gate a su fecha (ultimo dia entrenado, 20/11).
+        reason = "RPE en 30% de las sesiones al 20/11 (6/20), mínimo 70%"
+        self.assertEqual(self.annex[LOW], f"No calculable ({reason})")
         node = _nodes(_step(self.journeys[LOW], "carga"))["ACWR"]
-        self.assertTrue(node.startswith("Registrá tu RPE en cada sesión"), node)
+        self.assertEqual(node, reason)
         hoy = " ".join(_step(self.journeys[LOW], "hoy")["lines"])
         self.assertIn(f"ACWR EWMA: {self.annex[LOW]}.", hoy)
-        # El pedido de registro aparece una vez (en la linea del ACWR), no dos.
-        self.assertEqual(" ".join(item.text for item in self.readings[LOW]["load_items"]).count("Registrá tu RPE"), 1)
+        # El pedido de registro (con la proyeccion) aparece una vez, en la linea
+        # del registro y no dentro del motivo del ACWR.
+        items = " ".join(item.text for item in self.readings[LOW]["load_items"])
+        self.assertEqual(items.count("Registrá tu RPE"), 1)
+        self.assertNotIn("Registrá tu RPE", self.annex[LOW])
 
     def test_app_has_no_second_acwr_gate(self) -> None:
         source = APP_PATH.read_text(encoding="utf-8")

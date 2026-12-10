@@ -677,7 +677,9 @@ def acwr_display_text(
     "1.12", "1.12 · carga crónica en formación (...)", y si el valor es de
     antes de la fecha de referencia: "ACWR al 20/11: 1.12". Sin sesiones en
     los ultimos 14 dias (`last_session`): "ACWR al 13/11: 1.12 · Sin
-    entrenamientos desde 13/11" en lugar de la leyenda de formacion.
+    entrenamientos desde 13/11" en lugar de la leyenda de formacion; si
+    ademas estaba bloqueado: "Sin entrenamientos desde 19/11 (último ACWR no
+    calculable: <motivo a esa fecha>)".
     """
     stopped = inactive_text(last_session, reference_date)
     number = _number(value)
@@ -691,8 +693,9 @@ def acwr_display_text(
         return text + (f" · {legend}" if legend else "")
     text = str(reason or "").strip()
     if not text or text.lower() == "nan":
-        return "-"
-    return f"{text} · {stopped}" if stopped else text
+        return stopped or "-"
+    # Dejo de entrenar: ese es el motivo; el del gate (a su fecha) queda como detalle.
+    return f"{stopped} (último ACWR no calculable: {text})" if stopped else text
 
 
 def week_gate_text(coverage_week: object, register_text: object = "") -> str:
