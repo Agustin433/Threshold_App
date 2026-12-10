@@ -4796,7 +4796,7 @@ with st.sidebar:
                     _push_notice("error", f"Corrección de atleta: {exc}")
                 st.rerun()
 
-    # Diagnostico al final: version del codigo, assets de marca y rendimiento.
+    # Al final del sidebar: versión del código, assets de marca y rendimiento.
     with st.expander("Diagnóstico", expanded=False):
         st.caption(f"Versión del código: {app_version()}")
         if _LOGO_WORDMARK_PATH and _LOGO_ICON_PATH:
@@ -7020,7 +7020,11 @@ def _render_athlete_title(athlete: str) -> None:
 
 
 def _render_athlete_numbers_block(athlete: str) -> None:
-    """Bloque navy con "Tus numeros hoy" (CMJ, DJ RSI, IMTP relativo); las pestanas van pegadas abajo."""
+    """Bloque navy con "Tus numeros hoy" (CMJ, DJ RSI, IMTP relativo); las pestanas van pegadas abajo.
+
+    Son los mismos st.metric que antes estaban en Resumen (valor + fecha);
+    el contenedor con key `atleta_numbers` les da el fondo navy por CSS.
+    """
     tiles: list[dict[str, str]] = []
     if athlete and athlete != "Sin atleta":
         try:
@@ -7030,26 +7034,13 @@ def _render_athlete_numbers_block(athlete: str) -> None:
             tiles = list(athlete_today_tiles(state, athlete) or [])
         except Exception:
             tiles = []
-    if tiles:
-        items = []
-        for tile in tiles:
-            value = html.escape(str(tile["value"]))
-            number, _, unit = value.partition(" ")
-            unit_html = f' <span class="th-num-unit">{unit}</span>' if unit else ""
-            items.append(
-                '<div class="th-num">'
-                f'<span class="th-num-label">{html.escape(str(tile["label"]))}</span>'
-                f'<span class="th-num-value">{number}{unit_html}</span>'
-                f'<span class="th-num-note">{html.escape(str(tile["note"]))}</span>'
-                "</div>"
-            )
-        body = "".join(items)
-    else:
-        body = '<div class="th-num-empty">Sin evaluaciones de plataforma para mostrar CMJ, DJ RSI e IMTP.</div>'
-    st.markdown(
-        f'<section class="th-navy-block" aria-label="Tus números hoy"><div class="th-num-grid">{body}</div></section>',
-        unsafe_allow_html=True,
-    )
+    with st.container(key="atleta_numbers"):
+        if tiles:
+            for column, tile in zip(st.columns(len(tiles)), tiles):
+                column.metric(str(tile["label"]), str(tile["value"]))
+                column.caption(str(tile["note"]))
+        else:
+            st.caption("Sin evaluaciones de plataforma para mostrar CMJ, DJ RSI e IMTP.")
 
 
 @st.fragment

@@ -352,22 +352,29 @@ table.hoy-load td.pos {{ color: var(--th-ok); font-weight: 600; }}
 table.hoy-load td.neg {{ color: var(--th-danger); font-weight: 600; }}
 
 /* ── Atleta: bloque navy con "Tus numeros hoy" + riel de pestanas ─── */
-.th-navy-block {{
+.st-key-atleta_numbers {{
   background: var(--th-navy-900);
-  color: #ffffff;
   border-radius: var(--th-r-lg) var(--th-r-lg) 0 0;
   padding: 32px;
+  gap: 0;
 }}
-.th-num-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 24px; }}
-.th-num {{ display: flex; flex-direction: column; gap: 6px; }}
-.th-num-label {{ font-family: var(--th-mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--th-navy-100); }}
-.th-num-value {{ font-family: var(--th-display); font-size: 48px; line-height: 1; color: #ffffff; }}
-.th-num-unit {{ font-family: var(--th-mono); font-size: 18px; }}
-.th-num-note {{ font-size: 13px; color: var(--th-navy-100); }}
-.th-num-empty {{ font-size: 15px; color: var(--th-navy-100); }}
+.st-key-atleta_numbers .stMetric {{ background: transparent; border: none; padding: 0; }}
+.st-key-atleta_numbers .stMetric label p {{
+  font-family: var(--th-mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--th-navy-100);
+}}
+/* Valor del metric en el bloque navy (mismo ancla que la regla general). */
+.st-key-atleta_numbers .stMetric [data-testid="stMetricValue"] {{
+  font-family: var(--th-display); font-weight: 400; font-size: 44px; line-height: 1.05; color: #ffffff;
+}}
+/* Fecha bajo cada numero: st.caption no tiene clase propia (comparte
+   .stMarkdown con el texto comun); data-testid="stCaptionContainer" es el
+   unico ancla que distingue el caption. */
+.st-key-atleta_numbers [data-testid="stCaptionContainer"],
+.st-key-atleta_numbers [data-testid="stCaptionContainer"] p {{ color: var(--th-navy-100); font-size: 13px; }}
 @media (max-width: 640px) {{
-  .th-navy-block {{ padding: 20px; }}
-  .th-num-value {{ font-size: 36px; }}
+  .st-key-atleta_numbers {{ padding: 20px; }}
+  .st-key-atleta_numbers .stMetric [data-testid="stMetricValue"] {{ font-size: 34px; }}
 }}
 
 /* Pestanas de Atleta pegadas al bloque navy, como riel numerado 01-05.
