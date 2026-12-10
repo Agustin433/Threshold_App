@@ -75,7 +75,8 @@ THEME_CSS = f"""
 /* Ancho de lectura y aire arriba/abajo del contenido principal. */
 .stMainBlockContainer {{
   max-width: 1320px;
-  padding-top: 1.5rem;
+  /* Deja libre la franja del header de Streamlit (toolbar). */
+  padding-top: 4rem;
   padding-bottom: 4rem;
 }}
 
@@ -91,31 +92,90 @@ THEME_CSS = f"""
   color: var(--th-ink-2);
 }}
 
-/* ── Encabezado de modulo ─────────────────────────────────────────── */
-.module-header {{
-  margin: 0.25rem 0 1.25rem 0;
+/* ── Barra superior: marca + navegacion + fecha ───────────────────── */
+.st-key-th_topbar {{
+  background: var(--th-card);
+  border-bottom: 2px solid var(--th-accent);
+  border-radius: var(--th-r-md) var(--th-r-md) 0 0;
+  padding: 0.6rem 1rem;
+  margin-bottom: 0.25rem;
 }}
+.th-brand {{ display: flex; align-items: center; gap: 0.75rem; }}
+.th-brand-icon {{ width: 36px; height: 36px; border-radius: 50%; display: block; object-fit: contain; }}
+.th-brand-icon--fallback {{
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--th-navy-900); color: #ffffff; font-family: var(--th-display);
+}}
+.th-brand-name {{ font-family: var(--th-display); font-size: 1.125rem; letter-spacing: 0.02em; color: var(--th-navy-900); }}
+.th-topbar-date {{ font-family: var(--th-mono); font-size: 0.75rem; color: var(--th-ink-2); white-space: nowrap; }}
+/* Marca y fecha centradas con la nav: sin el margen inferior del markdown.
+   data-testid="stMarkdownContainer": el contenedor interno no tiene clase
+   estable y es el que lleva ese margen. */
+.st-key-th_topbar .stMarkdown [data-testid="stMarkdownContainer"] {{ margin-bottom: 0; }}
+@media (max-width: 640px) {{
+  .st-key-th_topbar {{ padding: 0.5rem 0.6rem; }}
+  .st-key-th_topbar .stElementContainer:has(.th-topbar-date) {{ display: none; }}
+  .st-key-main_surface_view button[role="radio"] {{ padding: 0 0.6rem; }}
+}}
+
+/* Navegacion principal: el segmented control "main_surface_view" con
+   aspecto de barra de vistas. role/aria-checked los pone Streamlit. */
+.st-key-main_surface_view [role="radiogroup"] {{ gap: 0.25rem; flex-wrap: wrap; }}
+.st-key-main_surface_view button[role="radio"] {{
+  border: none;
+  background: transparent;
+  color: var(--th-ink);
+  border-radius: var(--th-r-sm);
+  min-height: 44px;
+  padding: 0 0.9rem;
+  font-size: 0.875rem;
+}}
+.st-key-main_surface_view button[role="radio"]:not([disabled]):hover {{ background: var(--th-sunken); color: var(--th-ink); }}
+/* :not([disabled]) sube la especificidad por encima de la regla nativa
+   del boton seleccionado ([data-selected]:not([data-disabled])). */
+.st-key-main_surface_view button[role="radio"][aria-checked="true"]:not([disabled]),
+.st-key-main_surface_view button[role="radio"][aria-checked="true"]:not([disabled]):hover {{
+  background: var(--th-navy-900);
+  color: #ffffff;
+}}
+.st-key-main_surface_view button[role="radio"]:focus-visible {{ outline: 2px solid var(--th-accent); outline-offset: 2px; }}
+
+/* Aviso de persistencia: visible siempre, en una franja compacta. */
+.st-key-persistence_banners .stAlert {{ margin: 0; }}
+.st-key-persistence_banners .stAlert p {{ font-size: 0.8rem; line-height: 1.4; }}
+.st-key-persistence_banners [role="alert"] {{ padding: 0.45rem 0.75rem; }}
+
+/* Sidebar: encabezado simple (la marca vive en la barra superior). */
+.th-sidebar-title {{ font-family: var(--th-sans); font-weight: 700; font-size: 1.1rem; color: var(--th-ink); margin: 0.15rem 0 0.75rem 0; }}
+
+/* ── Encabezado de modulo: antetitulo mono + titulo en dos tonos ──── */
+.module-header {{ margin: 0.25rem 0 1.25rem 0; }}
 .module-kicker {{ margin-bottom: 0.5rem; }}
 .module-title {{
   font-family: var(--th-display);
   font-weight: 400;
-  font-size: clamp(2rem, 4.2vw, 3.5rem);
-  line-height: 1;
+  font-size: clamp(1.6rem, 2.6vw, 2.25rem);
+  line-height: 1.05;
   color: var(--th-navy-900);
-  letter-spacing: 0;
 }}
+/* El punto va por CSS: el texto de .module-title queda igual al titulo. */
+.module-title::after {{ content: "."; }}
 .module-title-2 {{
+  font-family: var(--th-sans);
+  font-weight: 600;
+  font-size: 1.05rem;
+  line-height: 1.4;
+  color: var(--th-ink-3);
+  margin-top: 0.35rem;
+}}
+.module-title-2::first-letter {{ text-transform: uppercase; }}
+.module-header--hero .module-title,
+.module-header--hero .module-title-2 {{
   font-family: var(--th-display);
   font-weight: 400;
-  font-size: clamp(2rem, 4.2vw, 3.5rem);
-  line-height: 1.05;
-  color: var(--th-ink-3);
-}}
-.module-subtitle {{
-  margin-top: 0.6rem;
-  color: var(--th-ink-2);
-  font-size: 0.95rem;
-  line-height: 1.5;
+  font-size: clamp(2.25rem, 5vw, 4rem);
+  line-height: 1;
+  margin-top: 0;
 }}
 
 /* ── Encabezado de seccion ────────────────────────────────────────── */
@@ -301,6 +361,30 @@ table.hoy-load td.neg {{ color: var(--th-danger); font-weight: 600; }}
 /* Expander: titulo con peso de seccion. */
 .stExpander summary {{ font-weight: 600; }}
 """
+
+
+@st.cache_resource(show_spinner=False)
+def brand_icon_src(path: str, size_px: int = 96) -> str | None:
+    """Isotipo como data URI chico (PNG de `size_px`), calculado una vez.
+
+    El archivo original pesa ~560 KB: mandarlo en base64 en cada corrida
+    agrega ~750 KB por rerun. La barra lo muestra a 36 px, asi que alcanza
+    con una miniatura de 96 px (nitida en pantallas 2x).
+    """
+    import base64
+    from io import BytesIO
+
+    try:
+        from PIL import Image
+
+        with Image.open(path) as image:
+            image = image.convert("RGBA")
+            image.thumbnail((size_px, size_px))
+            buffer = BytesIO()
+            image.save(buffer, format="PNG", optimize=True)
+        return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
+    except Exception:
+        return None
 
 
 def inject_theme() -> None:
