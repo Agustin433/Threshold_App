@@ -86,6 +86,23 @@ class PrintModeTest(unittest.TestCase):
 
 
 class LoadChartTest(unittest.TestCase):
+    def test_acwr_without_zone_bands(self):
+        """El ACWR es contexto: sin franjas de "zonas" en la pag. 2, el anexo ni el dashboard
+        (Impellizzeri et al. 2020, IJSPP 15:907); mismo criterio que la fila "Zona" del anexo."""
+        weekly = rc.load_chart(
+            _weekly(["2026-09-07", "2026-09-14", "2026-09-21"], [800, 900, 850]),
+            _acwr_daily("2026-09-07", 21), "Ana", theme=THEME,
+        )
+        self.assertFalse([shape for shape in weekly.layout.shapes if shape.type == "rect"])
+        from charts.load_charts import chart_acwr
+
+        daily = pd.DataFrame({"Date": pd.date_range("2026-09-07", periods=3), "sRPE_diario": [300, 0, 350],
+                              "ACWR_EWMA": [1.0, 1.1, 1.2]})
+        self.assertEqual(len(chart_acwr(daily, "Ana", theme=THEME).layout.shapes), 0)
+        app_source = (Path(__file__).resolve().parents[1] / "app.py").read_text(encoding="utf-8")
+        dashboard = app_source.split("def chart_acwr(", 1)[1].split("\ndef ", 1)[0]
+        self.assertNotIn("add_hrect", dashboard)
+
     def test_chronic_line_breaks_in_weeks_without_data(self):
         weekly = _weekly(["2026-09-07", "2026-09-14", "2026-09-28"], [800, 900, 850])  # sin 21/09
         frame = rc.weekly_load_frame(weekly, _acwr_daily("2026-09-07", 28))

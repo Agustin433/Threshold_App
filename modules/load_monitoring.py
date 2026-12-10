@@ -522,7 +522,7 @@ def weekly_acwr_gate(acwr_df: pd.DataFrame | None, reference_date: object | None
     (sin limite si es None). El punto de la semana es el ACWR de su ultimo
     dia entrenado, solo si el gate de ese dia lo habilita.
     """
-    columns = ["week_start", "date", "value", "gated"]
+    columns = ["week_start", "date", "value", "gated", "reason"]
     rows = _training_rows_until(acwr_df, reference_date)
     rows = rows.dropna(subset=["Date"]) if not rows.empty else rows
     if rows.empty:
@@ -533,7 +533,7 @@ def weekly_acwr_gate(acwr_df: pd.DataFrame | None, reference_date: object | None
         last = week_rows.iloc[-1]
         value, reason = _row_acwr(last, "")
         records.append({"week_start": pd.Timestamp(week), "date": pd.Timestamp(last["Date"]),
-                        "value": value, "gated": bool(reason) or value is None})
+                        "value": value, "gated": bool(reason) or value is None, "reason": reason})
     return pd.DataFrame(records, columns=columns)
 
 

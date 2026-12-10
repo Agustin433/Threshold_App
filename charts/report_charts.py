@@ -64,12 +64,6 @@ BAND_MEAN_LABEL = f"Media ({WELLNESS_BAND_WINDOW_DAYS} días previos)"
 # Estados del modelo (modules.load_monitoring) en los que la cronica no existe.
 CHRONIC_NOT_ESTABLISHED = {"historial_insuficiente", "sin_carga_cronica"}
 
-ACWR_ZONES = (
-    (0.0, 0.8, "rgba(74,159,212,0.10)", "Subcarga"),
-    (0.8, 1.3, "rgba(111,143,120,0.12)", "Óptimo"),
-    (1.3, 1.5, "rgba(196,164,100,0.14)", "Precaución"),
-    (1.5, 2.6, "rgba(181,107,115,0.12)", "Alto riesgo"),
-)
 
 
 # Fechas cortas en español para ejes de los PDF (plotly no localiza meses).
@@ -382,11 +376,6 @@ def load_chart(
     fig.update_layout(barmode="stack")
 
     if show_acwr:
-        for y0, y1, fill, label in ACWR_ZONES:
-            fig.add_hrect(
-                y0=y0, y1=y1, fillcolor=fill, layer="below", line_width=0,
-                row=2, col=1, exclude_empty_subplots=False,
-            )
         fig.add_trace(
             go.Scatter(
                 x=x, y=frame["acwr_ewma"], name=ACWR_EWMA_LABEL, mode="lines+markers", connectgaps=False,

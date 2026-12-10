@@ -27,11 +27,11 @@ from modules.jump_analysis import (
 from modules.load_monitoring import (
     DAY_STATUS_MISSING,
     MONOTONY_MAX_MISSING_FRAC,
-    acwr_unavailable_reason,
     athlete_match_key,
     calc_acwr,
     calc_monotony_strain,
     training_dates_by_athlete,
+    weekly_acwr_gate,
 )
 from modules.rpe_coverage import COVERAGE_MIN, acwr_frame_week_coverage
 from modules.metrics import calculate_monotony
@@ -944,6 +944,26 @@ def _append_missing_week_rows(base_df: pd.DataFrame, extra_df: pd.DataFrame, *, 
     return pd.concat([base_df, extra_df.loc[extra_rows]], ignore_index=True, sort=False).reset_index(drop=True)
 
 
+
+def _weekly_acwr_last(acwr_df: pd.DataFrame, reference_date: object | None = None) -> pd.DataFrame:
+    """ACWR por semana segun el gate unico (`load_monitoring.weekly_acwr_gate`).
+
+    week_start, ACWR_EWMA_last (NaN si el gate lo bloquea), ACWR_reason_last y
+    ACWR_date_last (el ultimo dia entrenado de la semana, no el domingo).
+    """
+    gate = weekly_acwr_gate(acwr_df, reference_date)
+    if gate.empty:
+        return pd.DataFrame(columns=["week_start", "ACWR_EWMA_last", "ACWR_reason_last", "ACWR_date_last"])
+    return pd.DataFrame(
+        {
+            "week_start": pd.to_datetime(gate["week_start"]).dt.normalize(),
+            "ACWR_EWMA_last": pd.to_numeric(gate["value"], errors="coerce"),
+            "ACWR_reason_last": gate["reason"].fillna("").astype(str),
+            "ACWR_date_last": pd.to_datetime(gate["date"]),
+        }
+    )
+
+
 def _resolve_acwr_models(
     rpe_df: pd.DataFrame | None,
     acwr_dict: dict[str, pd.DataFrame] | None = None,
@@ -1018,11 +1038,9 @@ def _build_weekly_load_summary(
                 _sd_daily=("sRPE_diario", lambda s: float(pd.Series(s).std(ddof=0))),
             )
         )
-        last_rows = athlete_df.sort_values("Date").groupby("week_start", as_index=False).tail(1)
-        last_acwr = last_rows[["week_start", "ACWR_EWMA"]].rename(columns={"ACWR_EWMA": "ACWR_EWMA_last"})
-        last_acwr["ACWR_reason_last"] = [acwr_unavailable_reason(row) for _, row in last_rows.iterrows()]
-        last_acwr["ACWR_date_last"] = last_rows["Date"].to_numpy()
-        weekly = weekly.merge(last_acwr, on="week_start", how="left")
+        # El ACWR de la semana es el del gate unico: su ultimo dia ENTRENADO
+        # (no el domingo del calendario) y vacio si el gate lo bloquea.
+        weekly = weekly.merge(_weekly_acwr_last(acwr_df), on="week_start", how="left")
         weekly = weekly.merge(acwr_frame_week_coverage(acwr_df), on="week_start", how="left")
         monotony_rows = []
         for week_start, week_df in athlete_df.groupby("week_start"):
@@ -1288,13 +1306,16 @@ def _ensure_current_week_load(
             if "sRPE_modelo" in scoped.columns
             else np.nan
         )
+        gate = _weekly_acwr_last(athlete_df, today_ts)
+        gate = gate[gate["week_start"].eq(current_week)]
+        gate_row = gate.iloc[0] if not gate.empty else pd.Series(dtype=object)
         acwr_last_rows.append(
             {
                 "Athlete": athlete,
                 "week_start": current_week,
-                "ACWR_EWMA_last": pd.to_numeric(scoped.iloc[-1].get("ACWR_EWMA"), errors="coerce"),
-                "ACWR_reason_last": acwr_unavailable_reason(scoped.iloc[-1]),
-                "ACWR_date_last": scoped.iloc[-1]["Date"],
+                "ACWR_EWMA_last": pd.to_numeric(pd.Series([gate_row.get("ACWR_EWMA_last")]), errors="coerce").iloc[0],
+                "ACWR_reason_last": gate_row.get("ACWR_reason_last", ""),
+                "ACWR_date_last": gate_row.get("ACWR_date_last", pd.NaT),
                 "sessions_done": logged_days + missing_days,
                 "sessions_missing": missing_days,
                 "weekly_sRPE_model": model_load,
