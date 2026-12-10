@@ -38,7 +38,7 @@ from modules.professional_summary import (
 from modules.athlete_journey import build_athlete_journey_from_state
 from modules.hoy_component import render_hoy_panel
 from modules.journey_component import render_athlete_journey
-from modules.ui_theme import brand_icon_src, inject_theme
+from modules.ui_theme import brand_icon_src, brand_page_icon, inject_theme
 from charts.athlete_charts import (
     chart_athlete_evolution as shared_chart_athlete_evolution,
     chart_group_position as shared_chart_group_position,
@@ -385,7 +385,8 @@ _LOGO_ICON_PATH = _find_brand_asset("icon")
 _LOGO_WORDMARK_PATH = _find_brand_asset("wordmark")
 # Miniatura cacheada: el PNG original pesa ~560 KB y viajaria en cada rerun.
 _LOGO_ICON_SRC = brand_icon_src(str(_LOGO_ICON_PATH)) if _LOGO_ICON_PATH else None
-_PAGE_ICON = _load_page_icon(_LOGO_ICON_PATH)
+# Favicon chico y cacheado (el PNG original se re-codificaria en cada rerun).
+_PAGE_ICON = (brand_page_icon(str(_LOGO_ICON_PATH)) if _LOGO_ICON_PATH else None) or _load_page_icon(None)
 
 st.set_page_config(
     page_title="Threshold S&C — System",
@@ -2141,11 +2142,14 @@ def _shared_athlete_today_tiles(state, athlete):
     return ar.today_tiles(_professional_jump_history(state, athlete), "atleta")
 
 
-def athlete_today_tiles(state, athlete):
+def athlete_today_tiles(jump_df, profile_df, athlete):
+    """`_professional_jump_history` solo lee `jump_df` y `athlete_profile_df`
+    del estado: el memo se arma con esas dos tablas (no hashea Raw Workouts ni
+    el resto del snapshot en cada rerun) y da el mismo historial."""
     return cached_derived_call(
         "athlete_today_tiles",
         _shared_athlete_today_tiles,
-        _report_data_state(state),
+        {"jump_df": jump_df, "athlete_profile_df": profile_df},
         athlete,
     )
 
@@ -7028,10 +7032,9 @@ def _render_athlete_numbers_block(athlete: str) -> None:
     tiles: list[dict[str, str]] = []
     if athlete and athlete != "Sin atleta":
         try:
-            ensure_load_state(ensure_base_state=False)
-            state = _current_report_state_snapshot(include_history_extras=True)
-            state["jump_df"] = _athlete_payload_jump_df()
-            tiles = list(athlete_today_tiles(state, athlete) or [])
+            tiles = list(
+                athlete_today_tiles(_athlete_payload_jump_df(), st.session_state.athlete_profile_df, athlete) or []
+            )
         except Exception:
             tiles = []
     with st.container(key="atleta_numbers"):

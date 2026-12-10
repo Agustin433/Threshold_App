@@ -472,6 +472,24 @@ def brand_icon_src(path: str, size_px: int = 96) -> str | None:
         return None
 
 
+@st.cache_resource(show_spinner=False)
+def brand_page_icon(path: str, size_px: int = 64):
+    """Favicon: el isotipo reducido a `size_px`, abierto una sola vez.
+
+    `st.set_page_config` re-codifica la imagen en cada corrida; con el PNG
+    original (900 px) eso costaba ~0,1 s por rerun.
+    """
+    try:
+        from PIL import Image
+
+        with Image.open(path) as image:
+            icon = image.convert("RGBA")
+            icon.thumbnail((size_px, size_px))
+            return icon
+    except Exception:
+        return None
+
+
 def inject_theme() -> None:
     """Pinta la hoja de estilos de la app (una vez por corrida)."""
     st.markdown(f"<style>{THEME_CSS}</style>", unsafe_allow_html=True)
