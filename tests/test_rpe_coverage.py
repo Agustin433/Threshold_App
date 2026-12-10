@@ -184,7 +184,10 @@ class SessionsToTargetTest(unittest.TestCase):
         self.assertEqual(habitual_weekdays(sessions, TODAY), set())
         self.assertEqual(sessions_to_target(sessions, [], TODAY), (None, None))
         coverage = rpe_coverage(sessions, [], TODAY)
-        self.assertEqual(coverage.register_text, "Registrá tu RPE en cada sesión")
+        # PR W: dejo de entrenar (14+ dias): ni pedido de registro ni proyeccion.
+        last = sessions[0]
+        self.assertEqual(coverage.register_text, "")
+        self.assertEqual(coverage.projection_label, f"Sin entrenamientos desde {last:%d/%m}")
         self.assertEqual(projection_label(None, None), "sin proyección")
 
     def test_single_weekday_falls_back_to_any_session_day(self):
@@ -367,10 +370,10 @@ class SameCoverageEverywhereTest(unittest.TestCase):
 
         with frozen_app_now(TODAY + pd.Timedelta(hours=12)):
             low = dict(rg._build_professional_load_tolerance_payload(self.state, "Cincuenta Media", {})["rows"])
+            high = dict(rg._build_professional_load_tolerance_payload(self.state, "Cien Total", {})["rows"])
         n, date = _oracle(SESSIONS, ATHLETES["Cincuenta Media"], TODAY)
         self.assertIn(f"Registrá tu RPE en cada sesión: con {n} seguidas ves tu carga (~{date:%d/%m})", low["ACWR EWMA"])
         self.assertEqual(low["RPE registrado (28 d)"].split(" de ")[0], "50%")
-        high = dict(rg._build_professional_load_tolerance_payload(self.state, "Cien Total", {})["rows"])
         # Ultima sesion el viernes 20/11, PDF del domingo 22/11: el valor lleva su fecha.
         self.assertRegex(high["ACWR EWMA"], r"^ACWR al 20/11: \d\.\d\d$")
 

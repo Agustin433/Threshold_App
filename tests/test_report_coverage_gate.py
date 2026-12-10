@@ -1,6 +1,6 @@
-"""Reporte profesional: cobertura de sRPE en rojo y semana con sesiones sin sRPE.
+"""Reporte profesional: RPE de 28 dias bajo el 70% y semana con sesiones sin sRPE.
 
-- Cobertura "Rojo" (sRPE < 60% de las sesiones): ninguna frase de estabilidad
+- RPE < 70% de las sesiones de 28 dias (rpe_coverage): ninguna frase de estabilidad
   ni tolerancia ("Carga estable... compatible con tolerancia"); en su lugar
   "No evaluable: cobertura insuficiente". Los avisos de datos faltantes
   (ACWR no calculable, monotonia no calculable) se mantienen.
@@ -93,7 +93,8 @@ class CoverageRedTest(unittest.TestCase):
         with patch.object(report_generator, "_professional_report_today", return_value=TODAY):
             evaluable, detail = report_generator._load_evaluability(_state(TRAINED[::4]), "Ana Lopez")
         self.assertFalse(evaluable)
-        self.assertRegex(detail, r"^cobertura roja: sRPE en \d+% de las (sesiones|días)$")
+        # PR W: lo decide el RPE de 28 dias (rpe_coverage), sin semaforo.
+        self.assertRegex(detail, r"^RPE en \d+% de las sesiones de 28 días \(\d+/\d+\), mínimo 70%$")
 
     def test_wellness_compatibility_does_not_claim_tolerance(self):
         wellness = {

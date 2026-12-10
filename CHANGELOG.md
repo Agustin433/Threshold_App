@@ -2,6 +2,58 @@
 
 Resumen acumulado del trabajo de estabilizacion y consolidacion hecho hasta este checkpoint.
 
+## 2026-12-09 - PR W: un solo gate de ACWR y un solo perfil en todas las vistas del atleta
+
+1. Gate unico del ACWR: `load_monitoring.acwr_reading` (puro) y
+   `report_generator.professional_acwr_reading` (con el pedido de registro).
+   El ACWR que se muestra es el del ultimo dia entrenado; vale si la
+   cobertura de sRPE de los 28 dias que terminan ESE dia lo habilita (gate
+   diario de `calc_acwr`), no la de hoy. Si esta bloqueado no hay numero (no
+   se cae a un valor viejo). Fecha anterior a hoy: "ACWR al dd/mm: x.xx".
+   Lo leen la pag. 2 del PDF (texto y grafico), el anexo (fila y grafico de
+   carga), la hoja ejecutiva, los insights, Recorrido, Atleta > Carga,
+   Atleta > Resumen, Hoy (con la semana elegida) y Equipo. El KPI de registro
+   (% de RPE en los 28 dias hasta hoy) sigue igual: mide el habito.
+2. Pag. 2: la linea de cobertura ya no decide si el ACWR "se muestra"; hay
+   una linea "ACWR EWMA: ..." con el mismo texto que la fila del anexo. El
+   pedido de registro aparece una vez.
+3. Graficos semanales (pag. 2 y anexo): punto = ACWR del ultimo dia
+   entrenado de la semana si el gate lo habilita (antes: el ultimo valor
+   valido de la semana en la pag. 2 y el domingo de descanso en el anexo).
+   Semana bloqueada: sin punto, sin interpolar.
+4. Atleta > Resumen: radar, lectura de perfil y ACWR salen de
+   `professional_summary_readings` (historial de plataforma preparado con
+   `profile_df`). `professional_summary.neuromuscular_profile_view`: la misma
+   vista para Resumen y el paso Perfil NM del Recorrido.
+5. Perfil con z y sin SJ: "Patrón sin clasificar: falta SJ para calcular el
+   EUR" en vez de "Sin patrón definido" (`jump_analysis.unclassified_profile_label`),
+   en el PDF (pag. 1) y en el Recorrido.
+6. `tests/test_acwr_single_gate.py`: atleta que entreno hasta el 06/11 con
+   70% de RPE a esa fecha y 60% a hoy (antes: pag. 2 ocultaba el ACWR y el
+   anexo lo mostraba); Lucas sin puntos en las semanas bloqueadas; radar de
+   Resumen == tabla de z del PDF == Perfil NM.
+7. La lectura de CARGA ya no la decide el semaforo de `data_quality` (que
+   ponia rojo con bienestar < 50% de los dias con RPE, pedia 80% de RPE para
+   verde y usaba la ventana del reporte). La deciden solo el RPE de 28 dias
+   (`rpe_coverage`, >= 70%) y el gate unico del ACWR: "Lectura final" del
+   anexo, "Carga:" de las senales del ejecutivo, motivos de confianza y la
+   decision sugerida. El bienestar nunca bloquea la carga.
+8. `rpe_coverage.registration_by_athlete` / `RegistrationCoverage`: la unica
+   fuente del % de RPE y del % de bienestar (sesiones con bienestar ese dia /
+   sesiones, 28 d, tope 100%). La usan el ejecutivo ("RPE: 100% de las
+   sesiones (28 d, 20/20) · Bienestar: 35% de las sesiones (28 d)", sin
+   semaforo), la pag. 2, el anexo, el KPI de Hoy, el Recorrido y la vista
+   Datos (`data_quality`, que ya no lo consume ninguna lectura de carga).
+9. Anexo sin fila "Zona ACWR" ni "zona" en las senales y la decision del
+   profe: el ACWR no tiene zonas (Impellizzeri et al. 2020, IJSPP 15:907).
+10. Gate de 7 dias: el motivo dice "falta RPE en la última semana".
+11. Sin sesiones en los ultimos 14 dias: "ACWR al dd/mm: x.xx · Sin
+    entrenamientos desde dd/mm" en lugar de "carga crónica en formación".
+12. `tests/test_load_reading_no_semaphore.py`: RPE 100% + bienestar bajo,
+    cuatro casos reales anonimizados, % de bienestar <= 100, anexo sin zona,
+    atleta que dejo de entrenar y contrato del % de RPE entre ejecutivo,
+    pag. 2, anexo, Hoy y Recorrido.
+
 ## 2026-12-09 - PR V: Recorrido con los mismos datos que Resumen y el PDF profe
 
 1. Bug de PR #54: Recorrido leia el `jump_df` de sesion, preparado sin

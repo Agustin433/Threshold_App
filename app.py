@@ -28,7 +28,13 @@ from pathlib import Path
 import warnings
 from charts.quadrant_charts import chart_strength_quadrant as shared_chart_strength_quadrant
 from modules.athlete_report import evolution_cross_era_caption, evolution_drop_sentences
-from modules.professional_summary import cross_era_banner
+from modules.professional_summary import (
+    PROFILE_NO_READING_TEXT,
+    PROFILE_VIEW_NO_REFERENCE,
+    PROFILE_VIEW_OK,
+    cross_era_banner,
+    neuromuscular_profile_view,
+)
 from modules.athlete_journey import build_athlete_journey_from_state
 from modules.journey_component import render_athlete_journey
 from charts.athlete_charts import (
@@ -173,19 +179,13 @@ from modules.alerts import (
     select_executive_alerts,
 )
 from modules.metrics import calculate_completion_rate, summarize_completion_by_group
-from modules.load_monitoring import athlete_match_key
 from modules.rpe_coverage import (
     COVERAGE_MIN,
     REGISTER_RPE_BASE,
-    coverage_by_athlete,
-    acwr_display_text,
-    coverage_from_acwr_frame,
     team_registration_table,
-    week_gate_text,
 )
 from modules.load_monitoring import (
     MONOTONY_HIGH,
-    acwr_unavailable_reason,
     build_weekly_acwr_context,
     compare_weekly_load,
     latest_training_day_row,
@@ -281,6 +281,11 @@ from modules.report_generator import (
     tolerance_caption,
     build_individual_report_payload,
     professional_athlete_history,
+    athlete_load_readout,
+    week_monotony_strain,
+    athlete_registration_coverage,
+    professional_acwr_reading,
+    professional_summary_readings,
     REPORT_AUDIENCE_OPTIONS,
     REPORT_SHEET_ORDER,
     REPORT_SHEET_EXPORT_NAMES,
@@ -3537,51 +3542,49 @@ RPE_COVERAGE_HELP = (
 )
 
 
-def _registration_coverages(reference_date: object) -> dict[str, object]:
-    """Cobertura de 28 dias (con la proyeccion hacia adelante) de cada atleta, a la fecha dada."""
-    return cached_derived_call(
-        "coverage_by_athlete",
-        coverage_by_athlete,
-        st.session_state.raw_df,
-        st.session_state.rpe_df,
-        pd.Timestamp(reference_date).normalize(),
-    )
-
-
 def _register_text_for(athlete: object, reference_date: object) -> str:
-    """"Registrá tu RPE en cada sesión: con N seguidas ves tu carga (~dd/mm)"; "" si ya cumple."""
-    coverage = _registration_coverages(reference_date).get(athlete_match_key(athlete))
+    """"Registrá tu RPE en cada sesión: con N seguidas ves tu carga (~dd/mm)"; "" si ya cumple o dejo de entrenar.
+
+    La cobertura del PDF profe (`athlete_registration_coverage`).
+    """
+    coverage = athlete_registration_coverage(
+        _current_report_state_snapshot(), str(athlete), pd.Timestamp(reference_date).normalize()
+    )
     if coverage is None:
         return REGISTER_RPE_BASE
     return coverage.register_text
 
 
-def _acwr_reason_text(reason: object, athlete: object, reference_date: object) -> str:
-    """El motivo del modelo, con la proyeccion si el motivo es el registro de RPE."""
-    text = str(reason or "").strip()
-    if text == REGISTER_RPE_BASE:
-        return _register_text_for(athlete, reference_date) or REGISTER_RPE_BASE
-    return text
+def _load_readout_for(athlete: object) -> dict[str, object]:
+    """La carga del atleta como la dice el PDF profe (`athlete_load_readout`), a hoy.
+
+    % RPE y % bienestar de 28 d, ACWR (gate unico), monotonia/strain de la
+    semana analizada y la linea de carga: lo mismo en Hoy, Resumen, Carga y
+    bienestar, Recorrido y Equipo.
+    """
+    return athlete_load_readout(_current_report_state_snapshot(), str(athlete))
 
 
-def _weekly_acwr_display(row: pd.Series, reference_date: object) -> str:
-    """ACWR de la fila semanal: valor (con su fecha si no es de hoy, + cronica en formacion) o motivo."""
-    return acwr_display_text(
-        row.get("ACWR_EWMA_last"),
-        _acwr_reason_text(row.get("ACWR_reason_last"), row.get("Athlete"), reference_date),
-        forming=row.get("rpe_coverage_forming"),
-        stable_from=row.get("rpe_stable_from"),
-        value_date=row.get("ACWR_date_last"),
-        reference_date=reference_date,
+def _readout_metric(text: object) -> str:
+    """Valor corto para st.metric: el numero, o "No calc." si la fila trae un motivo."""
+    value = str(text or "").strip()
+    try:
+        float(value)
+    except ValueError:
+        return "—" if value in {"", "-", "—"} else "No calc."
+    return value
+
+
+def _acwr_reading_for(athlete: object, reference_date: object | None = None) -> dict[str, object]:
+    """El ACWR de toda la app: el gate unico de `professional_acwr_reading` (el mismo del PDF profe).
+
+    Valor del ultimo dia entrenado hasta `reference_date` (hoy por defecto),
+    valido solo si la cobertura de sRPE de los 28 dias que terminan ese dia lo
+    habilita; si no, el motivo con el pedido de registro.
+    """
+    return professional_acwr_reading(
+        _current_report_state_snapshot(), str(athlete), reference_date=reference_date
     )
-
-
-def _weekly_coverage_gate(row: pd.Series, reference_date: object) -> str:
-    """Motivo si monotonia/strain de la semana se ocultan por cobertura < 70%; "" si no."""
-    coverage = pd.to_numeric(pd.Series([row.get("rpe_coverage_week")]), errors="coerce").iloc[0]
-    if pd.isna(coverage) or coverage >= COVERAGE_MIN - 1e-9:
-        return ""
-    return week_gate_text(coverage, _register_text_for(row.get("Athlete"), reference_date))
 
 
 def _render_registration_kpi(reference_date: object, allowed_athletes: set[str] | None = None) -> None:
@@ -6021,6 +6024,11 @@ def render_decision_panel(decision_eval_source: str):
             lambda value: f"{value:+.0f}" if pd.notna(value) else WEEKLY_NOT_COMPARABLE_TEXT
         )
         risk_df = risk_df.sort_values(["weekly_sRPE", "strain"], ascending=[False, False])
+        report_state = _current_report_state_snapshot()
+        week_cells = [
+            week_monotony_strain(report_state, str(row["Athlete"]), selected_week, row.get("sessions_count"))
+            for _, row in risk_df.iterrows()
+        ]
         risk_display = pd.DataFrame(
             {
                 "Atleta": risk_df["Athlete"].map(
@@ -6028,22 +6036,29 @@ def render_decision_panel(decision_eval_source: str):
                 ),
                 "sRPE semana (reportado)": risk_df["weekly_sRPE"].round(0).astype(int),
                 "Sesiones sin sRPE": risk_df.apply(_missing_sessions_text, axis=1),
-                "ACWR EWMA (contexto)": risk_df.apply(lambda row: _weekly_acwr_display(row, reference_date), axis=1),
-                "Monotonia": risk_df.apply(
-                    lambda row: _weekly_coverage_gate(row, reference_date)
-                    or _format_monotony_display(row.get("monotony"), row.get("monotony_status")),
-                    axis=1,
+                "ACWR EWMA (contexto)": risk_df["Athlete"].map(
+                    lambda name: _acwr_reading_for(name, reference_date)["display"]
                 ),
-                "Strain": risk_df.apply(
-                    lambda row: _weekly_coverage_gate(row, reference_date)
-                    or _format_strain_display(row.get("strain"), row.get("monotony_status")),
-                    axis=1,
-                ),
+                # Mismo texto y redondeo que el anexo del PDF (una sola funcion).
+                "Monotonia": [cells[0] for cells in week_cells],
+                "Strain": [cells[1] for cells in week_cells],
                 "Delta sRPE": risk_df["delta_sRPE_text"],
             }
         )
+        if selected_week_is_current:
+            # La misma linea de carga que el ejecutivo del PDF profe.
+            readouts = {name: _load_readout_for(name) for name in risk_df["Athlete"]}
+            risk_display["Lectura de carga (PDF)"] = risk_df["Athlete"].map(
+                lambda name: readouts[name]["load_line"] or "—"
+            ).values
         risk_styler = risk_display.style.apply(_style_signed, subset=["Delta sRPE"])
         st.dataframe(risk_styler, width='stretch', hide_index=True)
+        if selected_week_is_current:
+            analysed = sorted({str(r["week_label"]) for r in readouts.values() if r.get("week_label")})
+            st.caption(
+                "Lectura de carga (PDF): la misma línea del ejecutivo del PDF profe, sobre la semana analizada "
+                f"({', '.join(analysed) or '—'}); monotonía y strain de las columnas son de la semana seleccionada."
+            )
         st.caption(ACWR_CONTEXT_HELP)
         if (~risk_df["comparable"]).any():
             st.caption(
@@ -6709,70 +6724,44 @@ def _render_athlete_load_tab(athlete_sel: str) -> None:
         else:
             # ── KPIs ──
             last_sessions = sub_rpe.tail(3)
-            last_acwr = latest_training_day_row(acwr_df)
-            last_acwr_value = last_acwr["ACWR_EWMA"].values[0] if not last_acwr.empty else np.nan
             load_today = app_today()
-            last_acwr_reason = _acwr_reason_text(
-                acwr_unavailable_reason(last_acwr.iloc[0]) if not last_acwr.empty else "", athlete_sel, load_today
-            )
-            last_mono = mono_df.tail(1) if mono_df is not None else pd.DataFrame()
-            last_mono_status = (
-                last_mono["Monotony_Status"].values[0]
-                if not last_mono.empty and "Monotony_Status" in last_mono.columns
-                else None
-            )
-            last_coverage = (
-                coverage_from_acwr_frame(acwr_df, last_acwr["Date"].values[0]) if not last_acwr.empty else None
-            )
-            last_acwr_text = acwr_display_text(
-                last_acwr_value,
-                last_acwr_reason,
-                forming=last_coverage.forming if last_coverage is not None else False,
-                stable_from=last_coverage.stable_from if last_coverage is not None else None,
-                value_date=last_acwr["Date"].values[0] if not last_acwr.empty else None,
-                reference_date=load_today,
-            )
-            mono_gate = ""
-            if not last_mono.empty and "Cobertura_RPE_semana" in last_mono.columns:
-                mono_gate = _weekly_coverage_gate(
-                    pd.Series({"rpe_coverage_week": last_mono["Cobertura_RPE_semana"].values[0], "Athlete": athlete_sel}),
-                    load_today,
-                )
+            # Lo mismo que el PDF profe (pag. 2, ejecutivo y anexo): `athlete_load_readout`.
+            readout = _load_readout_for(athlete_sel)
+            acwr_reading = readout["acwr"]
+            last_acwr_text = str(acwr_reading["display"])
             c1,c2,c3,c4,c5 = st.columns(5)
             c1.metric("sRPE última sesión",
                       f"{last_sessions['sRPE'].iloc[-1]:.0f} UA" if not last_sessions.empty else "—")
             c2.metric("RPE última sesión",
                       f"{last_sessions['RPE'].iloc[-1]:.1f}" if not last_sessions.empty else "—")
             c3.metric(acwr_label,
-                      last_acwr_text.split(" · ")[0] if pd.notna(last_acwr_value) else ("No calc." if last_acwr_reason else "—"),
-                      help=last_acwr_text if last_acwr_reason else ACWR_CONTEXT_HELP)
-            c4.metric("Monotonía (sem)",
-                      "No calc." if mono_gate else (
-                          _format_monotony_display(last_mono["Monotonia"].values[0], last_mono_status) if not last_mono.empty else "—"
-                      ),
-                      help=mono_gate or "Foster 2001 — límite: 2.0")
-            c5.metric("Strain (sem)",
-                      "No calc." if mono_gate else (
-                          _format_strain_display(last_mono["Strain"].values[0], last_mono_status) if not last_mono.empty else "—"
-                      ),
-                      help=mono_gate or None)
+                      last_acwr_text.split(" · ")[0] if acwr_reading["value"] is not None else ("No calc." if acwr_reading["gated"] else "—"),
+                      help=str(acwr_reading["text"]) if acwr_reading["gated"] else ACWR_CONTEXT_HELP)
+            week_help = f"Semana analizada {readout['week_label']} (la del PDF profe)."
+            c4.metric("Monotonía (sem)", _readout_metric(readout["monotony_text"]),
+                      help=f"{week_help} {readout['monotony_text']}. Foster 2001: límite 2.0.")
+            c5.metric("Strain (sem)", _readout_metric(readout["strain_text"]),
+                      help=f"{week_help} {readout['strain_text']}.")
 
-            # ACWR oculto por cobertura, o visible con la cronica en formacion.
-            if last_acwr_reason:
-                _alert(
-                    f"ACWR EWMA: {last_acwr_reason}. Con RPE en menos del 70% de las sesiones el ACWR "
-                    "describe el registro, no la carga.",
-                    "y",
-                )
-            elif last_coverage is not None and last_coverage.forming:
-                st.caption(f"ACWR EWMA {last_acwr_text}.")
-            if mono_gate:
-                st.caption(f"Monotonía y strain de la semana: {mono_gate}.")
+            st.caption(f"{readout['registration_text']}.")
+            st.caption(f"ACWR EWMA: {acwr_reading['text']}.")
+            st.caption(
+                f"Semana analizada {readout['week_label']} · Monotonía: {readout['monotony_text']} · "
+                f"Strain: {readout['strain_text']}."
+            )
+            if readout["register_text"]:
+                _alert(f"{readout['register_text']}.", "y")
+            if readout["load_line"]:
+                _alert(f"<b>Carga:</b> {readout['load_line']}", "y" if readout["evaluable"] is False else "b")
             # Sin semaforo de ACWR: es contexto, no predice lesion (Impellizzeri 2020).
 
-            # Alerta monotonía
-            if not last_mono.empty and last_mono["Alerta"].values[0]:
-                _alert(f"Monotonia = {last_mono['Monotonia'].values[0]:.2f} — por encima del umbral Foster (2.0). "
+            # Alerta monotonía (la de la semana analizada, la misma del PDF)
+            try:
+                monotony_value = float(readout["monotony_text"])
+            except ValueError:
+                monotony_value = None
+            if monotony_value is not None and monotony_value > 2.0:
+                _alert(f"Monotonia = {monotony_value:.2f} — por encima del umbral Foster (2.0). "
                        f"Aumentar variabilidad de carga en el microciclo.", "y")
 
             load_note = generate_module_insights(dict(st.session_state), athlete_sel).get("load")
@@ -7385,53 +7374,72 @@ def _render_athlete_summary_tab(ath_p: str) -> None:
 
         st.markdown("---")
 
-        athlete_jump_history = pd.DataFrame()
+        # Radar y lectura de perfil: las mismas lecturas que el PDF profe y
+        # Atleta > Recorrido (`professional_summary_readings`), con el
+        # historial de plataforma preparado con `profile_df` (cohorte). El
+        # `jump_df` de sesion se prepara sin perfil: sin sexo no hay z.
+        ensure_load_state(ensure_base_state=False)
+        summary_state = _current_report_state_snapshot()
+        summary_state["jump_df"] = filter_jump_by_source(st.session_state.jump_df, SOURCE_PLATFORM)
+        summary_readings = professional_summary_readings(summary_state, ath_p, today=app_today())
+        profile_view = neuromuscular_profile_view(summary_readings)
+        latest_platform = summary_readings["latest"]
+
         last_j = None
-        radar_row = None
-        profile_eval_row = None
-        if jdf is not None and ath_p in jdf["Athlete"].values:
-            athlete_jump_history = jdf[jdf["Athlete"] == ath_p].sort_values("Date")
-            if not athlete_jump_history.empty:
-                last_j = athlete_jump_history.iloc[-1]
-                radar_row = build_profile_radar_row(athlete_jump_history)
-                profile_eval_row = radar_row if radar_row is not None else last_j
+        if profile_eval_source == SOURCE_PLATFORM:
+            last_j = latest_platform["row"] if latest_platform is not None else None
+        elif jdf is not None and ath_p in jdf["Athlete"].values:
+            last_j = jdf[jdf["Athlete"] == ath_p].sort_values("Date").iloc[-1]
 
         col_radar, col_info = st.columns([1.2, 0.8])
 
         with col_radar:
-            if radar_row is not None:
-                st.plotly_chart(chart_radar(radar_row, ath_p, None),
-                                width='content', key="radar_profile")
+            if profile_eval_source != SOURCE_PLATFORM:
+                st.caption("Perfil con referencia: evaluaciones de plataforma (el mismo del PDF profe).")
+            if profile_view["status"] == PROFILE_VIEW_OK and profile_view["drawable"]:
+                st.plotly_chart(
+                    chart_composite_profile_radar(profile_view["profile_row"], ath_p),
+                    width='content', key="radar_profile",
+                )
+            elif profile_view["status"] == PROFILE_VIEW_OK:
+                st.dataframe(
+                    pd.DataFrame(profile_view["z_rows"])[["Variable", "Valor", "Comparación", "Referencia"]],
+                    hide_index=True, width='content',
+                )
             else:
-                _alert("Sin datos de evaluaciones para este atleta. El radar requiere datos de saltos.", "b")
+                _alert(str(profile_view["reason"]), "b")
+            if profile_view["caption"]:
+                st.caption(str(profile_view["caption"]))
 
         with col_info:
             render_subsection_header(ath_p, "contexto integrado de carga, wellness y evaluación", kicker="Atleta")
 
-            if profile_eval_row is not None:
-                render_jump_flag_chips(build_jump_flag_rows(profile_eval_row))
-                render_jump_feedback(build_jump_feedback_lines(profile_eval_row), kicker="Lectura de perfil")
+            if profile_view["status"] == PROFILE_VIEW_OK:
+                render_jump_flag_chips(build_jump_flag_rows(profile_view["profile_row"]))
+                render_jump_feedback(
+                    [line for line in (profile_view["label"], profile_view["summary_line"]) if line],
+                    kicker="Lectura de perfil",
+                )
+            elif profile_view["status"] == PROFILE_VIEW_NO_REFERENCE:
+                render_jump_feedback([str(profile_view["reason"]), PROFILE_NO_READING_TEXT], kicker="Lectura de perfil")
 
-            # ACWR
-            if st.session_state.acwr_dict and ath_p in st.session_state.acwr_dict:
-                acwr_last = latest_training_day_row(st.session_state.acwr_dict[ath_p])
-                if not acwr_last.empty:
-                    v = acwr_last["ACWR_EWMA"].values[0]
-                    if pd.isna(v):
-                        reason = _acwr_reason_text(acwr_unavailable_reason(acwr_last.iloc[0]), ath_p, app_today()) or "sin dato"
-                        _alert(f"**ACWR EWMA:** {reason}", "y")
-                    else:
-                        shown = acwr_display_text(
-                            v, "", value_date=acwr_last["Date"].values[0], reference_date=app_today()
-                        )
-                        _alert(f"**ACWR EWMA (contexto):** {shown}", "b")
+            # ACWR y carga: lo mismo que el PDF profe (`athlete_load_readout`).
+            summary_load = summary_readings["load_readout"]
+            if summary_readings["acwr"]["has_reading"]:
+                acwr = summary_readings["acwr"]
+                _alert(
+                    f"<b>ACWR EWMA (contexto):</b> {acwr['text']}<br>"
+                    f"<b>Registro:</b> {summary_load['registration_text']}<br>"
+                    f"<b>Carga:</b> {summary_load['load_line'] or '—'}",
+                    "y" if acwr["gated"] or summary_load["evaluable"] is False else "b",
+                )
 
             # Wellness
             if wdf is not None and ath_p in wdf["Athlete"].values:
                 w_last = wdf[wdf["Athlete"] == ath_p].sort_values("Date").tail(3)
                 if not w_last.empty:
                     w_mean = w_last["Wellness_Score"].mean()
-                    _alert(f"**Wellness score (últimos 3 días):** {w_mean:.0f}/30", 
+                    _alert(f"<b>Wellness score (últimos 3 días):</b> {w_mean:.0f}/30", 
                            "g" if w_mean >= 20 else "y" if w_mean >= 12 else "r")
 
             # Jump KPIs
@@ -7638,39 +7646,19 @@ def _render_team_load_tab() -> None:
         team_rows = []
         for ath, adf in st.session_state.acwr_dict.items():
             last = latest_training_day_row(adf)
-            mono_src = (st.session_state.mono_dict or {}).get(ath)
-            mono = mono_src.tail(1) if mono_src is not None else pd.DataFrame()
             if last.empty: continue
-            acwr_val = last["ACWR_EWMA"].values[0]
             last_logged = adf[pd.to_numeric(adf["sRPE_diario"], errors="coerce") > 0].tail(1)
-            team_today = app_today()
-            acwr_reason = _acwr_reason_text(acwr_unavailable_reason(last.iloc[0]), ath, team_today)
-            coverage = coverage_from_acwr_frame(adf, last["Date"].values[0])
-            registration = _registration_coverages(team_today).get(athlete_match_key(ath))
-            mono_gate = ""
-            if not mono.empty and "Cobertura_RPE_semana" in mono.columns:
-                mono_gate = _weekly_coverage_gate(
-                    pd.Series({"rpe_coverage_week": mono["Cobertura_RPE_semana"].values[0], "Athlete": ath}),
-                    team_today,
-                )
+            # Lo mismo que el PDF profe del atleta (`athlete_load_readout`).
+            readout = _load_readout_for(ath)
             team_rows.append({
                 "Atleta": ath,
                 "sRPE últimas sesión": f"{last_logged['sRPE_diario'].values[0]:.0f} UA" if not last_logged.empty else "—",
-                "RPE 28 d": f"{registration.pct:.0f}%" if registration is not None and registration.pct is not None else "—",
-                "ACWR EWMA (contexto)": acwr_display_text(
-                    acwr_val,
-                    acwr_reason,
-                    forming=coverage.forming if coverage is not None else False,
-                    stable_from=coverage.stable_from if coverage is not None else None,
-                    value_date=last["Date"].values[0],
-                    reference_date=team_today,
-                ),
-                "Monotonía": mono_gate or (
-                    f"{mono['Monotonia'].values[0]:.2f}" if not mono.empty and pd.notna(mono["Monotonia"].values[0]) else "—"
-                ),
-                "Strain": mono_gate or (
-                    f"{mono['Strain'].values[0]:.0f}" if not mono.empty and pd.notna(mono["Strain"].values[0]) else "—"
-                ),
+                "RPE 28 d": f"{readout['rpe_pct']:.0f}%" if readout["rpe_pct"] is not None else "—",
+                "Bienestar 28 d": f"{readout['wellness_pct']:.0f}%" if readout["wellness_pct"] is not None else "—",
+                "ACWR EWMA (contexto)": str(readout["acwr_text"]),
+                "Monotonía": str(readout["monotony_text"]),
+                "Strain": str(readout["strain_text"]),
+                "Lectura de carga": str(readout["load_line"] or "—"),
             })
         if team_rows:
             team_table = pd.DataFrame(team_rows)

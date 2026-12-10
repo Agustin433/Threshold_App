@@ -176,17 +176,25 @@ class DataQualityReportTest(unittest.TestCase):
         raw_summary = report["raw_classification_summary"]
         alerts = report["alerts"]
 
-        self.assertEqual(athlete_summary.loc["Ana Lopez", "Semaforo"], "🟢 Verde")
+        # PR W: misma definicion que rpe_coverage (28 d, denominador = sesiones
+        # de Raw Workouts). Ana entreno 10, 11 y 12/04 y registro RPE solo el
+        # 10; el bienestar no cae en ningun dia de sesion.
+        self.assertEqual(int(athlete_summary.loc["Ana Lopez", "Sesiones realizadas"]), 3)
+        self.assertEqual(float(athlete_summary.loc["Ana Lopez", "% cobertura sRPE"]), 33.3)
+        self.assertEqual(float(athlete_summary.loc["Ana Lopez", "% cobertura Wellness"]), 0.0)
+        self.assertEqual(athlete_summary.loc["Ana Lopez", "Semaforo"], "🔴 Rojo")
+        # Bruno no tiene Raw Workouts: sin denominador de sesiones no hay % de bienestar.
+        self.assertEqual(athlete_summary.loc["Bruno Rey", "Base cobertura sRPE"], "dias calendario")
+        self.assertTrue(pd.isna(athlete_summary.loc["Bruno Rey", "% cobertura Wellness"]))
         self.assertEqual(athlete_summary.loc["Bruno Rey", "Semaforo"], "🔴 Rojo")
         self.assertEqual(athlete_summary.loc["Carla Diaz", "Semaforo"], "🔴 Rojo")
-        self.assertEqual(float(athlete_summary.loc["Ana Lopez", "% cobertura sRPE"]), 80.0)
-        self.assertEqual(float(athlete_summary.loc["Ana Lopez", "% cobertura Wellness"]), 75.0)
         self.assertEqual(int(raw_breakdown.loc["strength_loaded", "Filas"]), 3)
         self.assertEqual(int(raw_breakdown.loc["untagged", "Filas"]), 2)
         self.assertEqual(raw_summary["classified_pct"], 50.0)
 
         self.assertTrue(any("Carla Diaz - sin sRPE registrado en los ultimos 7 dias" in alert for alert in alerts))
-        self.assertTrue(any("Bruno Rey - wellness incompleto respecto a sesiones registradas" in alert for alert in alerts))
+        self.assertTrue(any("Ana Lopez - wellness incompleto respecto a sesiones registradas" in alert for alert in alerts))
+        self.assertFalse(any("Bruno Rey - wellness incompleto" in alert for alert in alerts))
         self.assertTrue(any("Raw workouts - 33%" in alert for alert in alerts))
         self.assertTrue(any('Raw workouts - 1 fila(s) con tag invalido ("ju")' in alert for alert in alerts))
         self.assertTrue(any("Raw workouts - 1 fila(s) con Result = 0 en strength_loaded" in alert for alert in alerts))
@@ -234,7 +242,8 @@ class DataQualityReportTest(unittest.TestCase):
         athlete_summary = report["athlete_summary"].set_index("Atleta")
         self.assertFalse(athlete_summary.empty)
         self.assertEqual(int(athlete_summary.loc["Ana Lopez", "Dias con Wellness"]), 0)
-        self.assertEqual(float(athlete_summary.loc["Ana Lopez", "% cobertura Wellness"]), 0.0)
+        # Sin Raw Workouts no hay sesiones: el bienestar no tiene porcentaje.
+        self.assertTrue(pd.isna(athlete_summary.loc["Ana Lopez", "% cobertura Wellness"]))
         self.assertEqual(athlete_summary.loc["Ana Lopez", "Ultimo Wellness"], "-")
         self.assertEqual(athlete_summary.loc["Ana Lopez", "Semaforo"], "🔴 Rojo")
 
@@ -265,7 +274,8 @@ class DataQualityReportTest(unittest.TestCase):
 
 
 class SrpeCoverageBasisTest(unittest.TestCase):
-    # 6 semanas, 3 sesiones/semana (lun-mie-vie) segun Raw Workouts.
+    # 6 semanas, 3 sesiones/semana (lun-mie-vie) segun Raw Workouts. La
+    # cobertura es la de rpe_coverage: ultimos 28 dias (12 sesiones).
     DAYS = pd.date_range("2026-08-24", "2026-10-04", freq="D")
     TRAINED = [day for day in DAYS if day.weekday() in (0, 2, 4)]
 
@@ -295,15 +305,15 @@ class SrpeCoverageBasisTest(unittest.TestCase):
         row = self._summary(self.TRAINED)
 
         self.assertEqual(row["Base cobertura sRPE"], "sesiones")
-        self.assertEqual(int(row["Sesiones realizadas"]), 18)
+        self.assertEqual(int(row["Sesiones realizadas"]), 12)
         self.assertEqual(float(row["% cobertura sRPE"]), 100.0)
         self.assertEqual(row["Semaforo"], "🟢 Verde")
 
     def test_partial_reporting_is_measured_against_sessions_done(self):
         row = self._summary(self.TRAINED[::3])
 
-        self.assertEqual(int(row["Dias con sRPE"]), 6)
-        self.assertAlmostEqual(float(row["% cobertura sRPE"]), round(6 / 18 * 100, 1))
+        self.assertEqual(int(row["Dias con sRPE"]), 4)
+        self.assertAlmostEqual(float(row["% cobertura sRPE"]), round(4 / 12 * 100, 1))
         self.assertEqual(row["Semaforo"], "🔴 Rojo")
 
     def test_without_raw_workouts_falls_back_to_calendar_and_says_so(self):
@@ -311,17 +321,46 @@ class SrpeCoverageBasisTest(unittest.TestCase):
 
         self.assertEqual(row["Base cobertura sRPE"], "dias calendario")
         self.assertTrue(pd.isna(row["Sesiones realizadas"]))
-        self.assertAlmostEqual(float(row["% cobertura sRPE"]), round(18 / 42 * 100, 1))
+        self.assertAlmostEqual(float(row["% cobertura sRPE"]), round(12 / 28 * 100, 1))
 
-    def test_pdf_detail_names_the_coverage_basis(self):
-        from modules.report_generator import _quality_detail_text
+    def test_same_function_as_rpe_coverage(self):
+        from modules.rpe_coverage import registration_by_athlete
 
-        with_sessions = _quality_detail_text(self._summary(self.TRAINED[::3]))
-        without_raw = _quality_detail_text(self._summary(self.TRAINED, with_raw=False))
+        logged = self.TRAINED[::3]
+        row = self._summary(logged)
+        rpe_df = pd.DataFrame([{"Athlete": "Mariano Díaz", "Date": day, "sRPE": 450} for day in logged])
+        wellness_df = pd.DataFrame([{"Athlete": "Mariano Díaz", "Date": day, "Wellness_Score": 20} for day in logged])
+        raw_df = pd.DataFrame([{"Athlete": "mariano diaz", "Assigned Date": day, "Exercise": "Back Squat"} for day in self.TRAINED])
+        registration = registration_by_athlete(raw_df, rpe_df, wellness_df, "2026-10-04")["mariano diaz"]
+        self.assertAlmostEqual(float(row["% cobertura sRPE"]), round(registration.rpe.pct, 1))
+        self.assertAlmostEqual(float(row["% cobertura Wellness"]), round(registration.wellness_pct, 1))
 
-        self.assertIn("de sesiones (6/18)", with_sessions)
-        self.assertIn("de días (sin registro de sesiones)", without_raw)
+    def test_wellness_never_above_100_and_never_blocks_red(self):
+        # Caso real anonimizado: 12 dias de bienestar sobre 1 dia con RPE. El
+        # "% bienestar" viejo (dias bienestar / dias RPE) daba 1200%.
+        trained = self.TRAINED[-12:]
+        rpe_df = pd.DataFrame([{"Athlete": "Mariano Díaz", "Date": trained[-1], "sRPE": 450}])
+        wellness_df = pd.DataFrame(
+            [{"Athlete": "Mariano Díaz", "Date": day, "Wellness_Score": 20} for day in pd.date_range(trained[0], trained[-1])]
+        )
+        raw_df = pd.DataFrame([{"Athlete": "mariano diaz", "Assigned Date": day, "Exercise": "Back Squat"} for day in trained])
+        report = compute_data_quality_report(
+            rpe_df=rpe_df, wellness_df=wellness_df, completion_df=None, raw_df=raw_df, maxes_df=None,
+            jump_df=None, athletes_list=["Mariano Díaz"], window_days=42, reference_date="2026-10-04",
+        )
+        row = report["athlete_summary"].set_index("Atleta").loc["Mariano Díaz"]
+        self.assertLessEqual(float(row["% cobertura Wellness"]), 100.0)
+        self.assertEqual(float(row["% cobertura Wellness"]), 100.0)
 
+        # RPE completo y bienestar en 0: el bienestar no pone rojo.
+        rpe_full = pd.DataFrame([{"Athlete": "Mariano Díaz", "Date": day, "sRPE": 450} for day in trained])
+        report = compute_data_quality_report(
+            rpe_df=rpe_full, wellness_df=None, completion_df=None, raw_df=raw_df, maxes_df=None,
+            jump_df=None, athletes_list=["Mariano Díaz"], window_days=42, reference_date="2026-10-04",
+        )
+        row = report["athlete_summary"].set_index("Atleta").loc["Mariano Díaz"]
+        self.assertEqual(float(row["% cobertura sRPE"]), 100.0)
+        self.assertNotEqual(row["Semaforo"], "🔴 Rojo")
 
 if __name__ == "__main__":
     unittest.main()

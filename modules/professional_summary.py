@@ -75,6 +75,8 @@ LOAD_SESSIONS = "sessions_completed"
 LOAD_NO_SRPE = "no_srpe"
 LOAD_WEEKS_WITHOUT_RPE = "weeks_without_rpe"
 LOAD_ACWR_NO_DATA = "acwr_no_data"
+LOAD_ACWR = "acwr"
+LOAD_READING = "load_reading"
 
 
 def _number(value: object) -> float | None:
@@ -263,8 +265,9 @@ def weekly_load_summary(
 ) -> pd.DataFrame:
     """Una fila por semana (lunes), las ultimas `weeks` incluida la actual.
 
-    Columnas: week_start, srpe (suma de sRPE; NaN sin registros), acwr (ultimo
-    ACWR EWMA valido de la semana; contexto, sin semaforo), sessions
+    Columnas: week_start, srpe (suma de sRPE; NaN sin registros), acwr (ACWR
+    EWMA del ultimo dia entrenado de la semana si el gate unico lo habilita;
+    NaN si no: contexto, sin semaforo), sessions
     (sesiones completadas segun raw, no el % del export), in_progress.
     """
     end = pd.Timestamp(today).normalize()
@@ -274,16 +277,12 @@ def weekly_load_summary(
     srpe = ar.weekly_srpe(rpe_df, athlete, start=window_start - pd.Timedelta(days=1), end=end)
     srpe_by_week = dict(zip(pd.to_datetime(srpe["week_start"]), srpe["load"])) if not srpe.empty else {}
 
-    acwr_by_week: dict[pd.Timestamp, float] = {}
-    if isinstance(acwr_df, pd.DataFrame) and not acwr_df.empty and {"Date", "ACWR_EWMA"}.issubset(acwr_df.columns):
-        acwr = acwr_df[["Date", "ACWR_EWMA"]].copy()
-        acwr["Date"] = pd.to_datetime(acwr["Date"], errors="coerce").dt.normalize()
-        acwr["ACWR_EWMA"] = pd.to_numeric(acwr["ACWR_EWMA"], errors="coerce")
-        acwr = acwr.dropna().sort_values("Date")
-        acwr = acwr[(acwr["Date"] >= window_start) & (acwr["Date"] <= end)]
-        for _, item in acwr.iterrows():
-            acwr_by_week[_week_start(item["Date"])] = float(item["ACWR_EWMA"])
+    # El gate unico del ACWR, semana a semana (load_monitoring.weekly_acwr_points):
+    # punto = ACWR del ultimo dia entrenado de la semana, solo si ese dia el
+    # gate lo habilita. Semana bloqueada: sin punto.
+    from modules.load_monitoring import weekly_acwr_points
 
+    acwr_by_week = weekly_acwr_points(acwr_df, starts, end)
     rows = []
     for start in starts:
         week_end = min(start + pd.Timedelta(days=6), end)
@@ -336,37 +335,90 @@ def _last_record_date(frame: pd.DataFrame | None, athlete: str) -> pd.Timestamp 
     return None if rows.empty else pd.Timestamp(rows["Date"].max())
 
 
+PROFILE_VIEW_MISSING = "missing"
+PROFILE_VIEW_NO_REFERENCE = "no_reference"
+PROFILE_VIEW_OK = "ok"
+PROFILE_NO_READING_TEXT = "Sin z ni percentiles no hay lectura de perfil: no se muestra una frase por defecto."
+
+
+def neuromuscular_profile_view(readings: dict) -> dict[str, object]:
+    """El perfil neuromuscular de la pag. 1 del PDF, para Atleta > Resumen y Atleta > Recorrido.
+
+    `readings`: `report_generator.professional_summary_readings`. Devuelve
+    status (missing | no_reference | ok), profile_row (la fila del radar del
+    PDF), z_rows (la tabla de z / percentiles), drawable (radar con >= 3
+    ejes), label, summary_line, caption y reason (el motivo si no hay lectura).
+    Sin referencia no hay frase generica: se dice por que.
+    """
+    from modules.jump_analysis import radar_is_drawable
+
+    profile_row = readings.get("profile_row")
+    view: dict[str, object] = {
+        "status": PROFILE_VIEW_MISSING,
+        "profile_row": profile_row,
+        "z_rows": [],
+        "drawable": False,
+        "label": None,
+        "summary_line": None,
+        "caption": "",
+        "reason": "Sin evaluación: no hay perfil neuromuscular.",
+    }
+    if profile_row is None:
+        return view
+    z_rows = list(readings.get("profile_z_rows") or [])
+    if not z_rows:
+        gap = str(readings.get("profile_gap") or "todavía no hay grupo de comparación")
+        view.update(status=PROFILE_VIEW_NO_REFERENCE, reason=f"Sin cohorte de referencia: {gap}.")
+        return view
+    composite = readings.get("composite_profile") or {}
+    view.update(
+        status=PROFILE_VIEW_OK,
+        z_rows=z_rows,
+        drawable=bool(radar_is_drawable(profile_row)),
+        label=str(composite.get("profile_label") or "").strip() or None,
+        summary_line=str(composite.get("summary_line") or "").strip() or None,
+        caption=str(readings.get("profile_caption") or ""),
+        reason="",
+    )
+    return view
+
+
 def weekly_load_line_items(
     weekly: pd.DataFrame,
     rpe_df: pd.DataFrame | None,
     athlete: str,
     *,
     coverage=None,
-    acwr_coverage=None,
+    acwr=None,
+    load_line: str = "",
 ) -> list[SummaryItem]:
-    """Con codigo: lo que el grafico no dice solo: cobertura de RPE, semanas sin RPE, ACWR sin dato.
+    """Con codigo: lo que el grafico no dice solo: cobertura de RPE, ACWR, semanas sin RPE.
 
     `coverage` (modules.rpe_coverage.RpeCoverage, 28 dias a la fecha del
-    resumen): con < 70% el ACWR, la monotonia y el strain no se muestran y se
-    dice cuantas sesiones faltan registrar (PR S). `acwr_coverage`: la del
-    ultimo dia entrenado, para la leyenda de cronica en formacion.
+    resumen) es el KPI de registro: mide el habito, no decide si el ACWR se
+    muestra. `acwr` (`report_generator.professional_acwr_reading`) es el gate
+    unico: su texto es el mismo de la fila "ACWR EWMA" del anexo.
     """
     lines: list[SummaryItem] = []
     if weekly is None or weekly.empty:
         return lines
+    acwr_text = str((acwr or {}).get("text") or "").strip()
+    acwr_has_row = acwr is not None and bool(acwr.get("has_reading"))
     if coverage is not None and coverage.pct is not None:
         coverage_line = (
             f"RPE registrado en {coverage.pct:.0f}% de las sesiones de 28 días "
             f"({coverage.logged} de {coverage.sessions})."
         )
-        if not coverage.meets:
-            coverage_line += (
-                " Con menos del 70% ACWR, monotonía y strain describen el registro, no la carga, "
-                f"y no se muestran. {coverage.register_text}."
-            )
-        elif acwr_coverage is not None and acwr_coverage.forming:
-            coverage_line += f" ACWR con {acwr_coverage.formation_text}."
+        register_text = str(coverage.register_text or "").strip()
+        if not coverage.meets and register_text and register_text not in acwr_text:
+            coverage_line += f" {register_text}."
         lines.append(SummaryItem(LOAD_RPE_COVERAGE, coverage_line))
+    if acwr_has_row:
+        lines.append(SummaryItem(LOAD_ACWR, f"ACWR EWMA: {acwr_text}."))
+    if str(load_line or "").strip():
+        # La misma linea de carga que el ejecutivo y el dashboard
+        # (`report_generator.professional_load_line`).
+        lines.append(SummaryItem(LOAD_READING, f"Carga: {str(load_line).strip()}"))
     srpe = pd.to_numeric(weekly["srpe"], errors="coerce")
     sessions = pd.to_numeric(weekly["sessions"], errors="coerce").fillna(0).astype(int)
     total = int(sessions.sum())
@@ -379,8 +431,7 @@ def weekly_load_line_items(
         missing = [f"{pd.Timestamp(w):%d/%m}" for w, s, n in zip(weekly["week_start"], srpe, sessions) if pd.isna(s) and n > 0]
         if missing:
             lines.append(SummaryItem(LOAD_WEEKS_WITHOUT_RPE, f"Semanas con sesiones completadas y sin RPE: {', '.join(missing)} (la barra no refleja esa carga)."))
-        low_coverage = coverage is not None and coverage.pct is not None and not coverage.meets
-        if pd.to_numeric(weekly["acwr"], errors="coerce").isna().all() and not low_coverage:
+        if not acwr_has_row and pd.to_numeric(weekly["acwr"], errors="coerce").isna().all():
             lines.append(SummaryItem(LOAD_ACWR_NO_DATA, "ACWR sin dato en la ventana: registro de sRPE incompleto."))
     return lines
 
@@ -391,12 +442,13 @@ def weekly_load_lines(
     athlete: str,
     *,
     coverage=None,
-    acwr_coverage=None,
+    acwr=None,
+    load_line: str = "",
 ) -> list[str]:
     """Texto de `weekly_load_line_items` (lo que muestra el PDF)."""
     return [
         item.text
-        for item in weekly_load_line_items(weekly, rpe_df, athlete, coverage=coverage, acwr_coverage=acwr_coverage)
+        for item in weekly_load_line_items(weekly, rpe_df, athlete, coverage=coverage, acwr=acwr, load_line=load_line)
     ]
 
 

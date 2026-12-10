@@ -158,14 +158,15 @@ class ProfessionalReportUsesModelGateTest(unittest.TestCase):
         self.assertTrue(rows["ACWR EWMA"].startswith("No calculable"))
         # PR S: el motivo dice cuantas sesiones faltan registrar para el 70%.
         self.assertIn("Registrá tu RPE en cada sesión", rows["ACWR EWMA"])
-        self.assertEqual(rows["Zona ACWR"], report_generator.PROFESSIONAL_ACWR_GATED_ZONE_TEXT)
+        # PR W: el anexo no tiene fila "Zona ACWR" (el ACWR no tiene zonas).
+        self.assertNotIn("Zona ACWR", rows)
         self.assertNotIn("Optimo", " ".join(rows.values()))
         self.assertIn("no calculable", payload["risk_line"].lower())
 
         summary = report_generator.build_executive_summary_df(state, "Ana Lopez")
         self.assertNotIn("ACWR EWMA", summary.columns)
 
-    def test_full_compliance_keeps_acwr_zone(self):
+    def test_full_compliance_shows_acwr_without_zone(self):
         from modules import report_generator
 
         state = self._state(TRAINED)
@@ -176,7 +177,8 @@ class ProfessionalReportUsesModelGateTest(unittest.TestCase):
         rows = dict(payload["rows"])
 
         self.assertFalse(rows["ACWR EWMA"].startswith("No calculable"))
-        self.assertEqual(rows["Zona ACWR"], "Optimo")
+        self.assertNotIn("Zona ACWR", rows)
+        self.assertNotIn("Optimo", " ".join(rows.values()))
 
 
 class WeeklyAcwrMissingSessionsTest(unittest.TestCase):

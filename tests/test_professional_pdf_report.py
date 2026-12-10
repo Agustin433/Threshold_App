@@ -37,7 +37,6 @@ from modules.report_generator import (
     _build_professional_report_overview,
     _build_professional_training_context,
     _build_professional_wellness_availability_payload,
-    _quality_detail_text,
     _professional_assessment_date_count,
     _professional_join_labels,
     _professional_metric_display_groups,
@@ -1643,13 +1642,6 @@ class ProfessionalPdfReportTest(unittest.TestCase):
         self.assertEqual(wellness["analysis_week_label"], "27/04/2026 - 03/05/2026")
         self.assertEqual(rows["Días con registro (semana analizada)"], "3")
         self.assertNotEqual(rows["Wellness score (semana analizada)"], PDF_MISSING_TEXT)
-
-    def test_quality_detail_caps_wellness_coverage_over_one_hundred(self):
-        detail = _quality_detail_text(pd.Series({"% cobertura sRPE": 88, "% cobertura Wellness": 105}))
-
-        self.assertIn("Wellness/sRPE 100%", detail)
-        self.assertIn("registros adicionales", detail)
-        self.assertNotIn("105%", detail)
 
     def test_load_tolerance_does_not_claim_missing_when_acwr_monotony_strain_exist(self):
         state = {

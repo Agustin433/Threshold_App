@@ -1293,6 +1293,35 @@ def radar_axis_values(row: pd.Series | dict[str, object]) -> dict[str, object]:
     }
 
 
+UNCLASSIFIED_PROFILE_CODES = frozenset({"", "UNCLASSIFIED", "NONE"})
+UNCLASSIFIED_NO_SJ_TEXT = "Patrón sin clasificar: falta SJ para calcular el EUR"
+
+
+def unclassified_profile_label(
+    profile_code: object,
+    profile_label: object,
+    row: pd.Series | dict[str, object] | None,
+) -> str:
+    """Rotulo del perfil cuando el clasificador no encontro patron.
+
+    Con z de referencia y sin EUR (falta el SJ), "Sin patrón definido"
+    sugiere que el atleta no tiene patron; en realidad falta la variable que
+    lo separa (EUR = CMJ/SJ). Ahi se dice que falta. Con EUR, o sin z, el
+    rotulo no cambia.
+    """
+    label = str(profile_label or "").strip()
+    if str(profile_code or "").strip().upper() not in UNCLASSIFIED_PROFILE_CODES or row is None:
+        return label
+    row_series = row if isinstance(row, pd.Series) else pd.Series(row or {}, dtype=object)
+    if not radar_axis_values(row_series)["axes"]:
+        return label
+    eur = _coalesced_numeric_value(row_series, "EUR")
+    sj = _coalesced_numeric_value(row_series, "SJ_cm")
+    if eur is None and sj is None:
+        return UNCLASSIFIED_NO_SJ_TEXT
+    return label
+
+
 def radar_is_drawable(row: pd.Series | dict[str, object] | None) -> bool:
     if row is None:
         return False
