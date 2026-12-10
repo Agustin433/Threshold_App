@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import NamedTuple
 import copy
 from io import BytesIO
 from pathlib import Path
@@ -55,7 +56,6 @@ from modules.rpe_coverage import (
     coverage_by_athlete,
     RpeCoverage,
     coverage_from_acwr_frame,
-    INACTIVE_TEXT,
     RegistrationCoverage,
     register_rpe_text,
     registration_by_athlete,
@@ -64,6 +64,11 @@ from modules.rpe_coverage import (
 from modules.load_monitoring import (
     training_dates_for_athlete,
     ACWR_MAX_MISSING_FRAC_ACUTE,
+    BLOCK_ACUTE_MISSING,
+    BLOCK_INACTIVE,
+    BLOCK_LOW_COVERAGE,
+    BLOCK_NO_CHRONIC,
+    BLOCK_SHORT_HISTORY,
     ACWR_ZONE_DISPLAY_LABELS,
     acwr_unavailable_reason,
     calc_acwr,
@@ -871,15 +876,15 @@ def _analysis_mono_row(
 def monotony_gate(
     mono_row: pd.Series | None,
     sessions_registered: object,
-    registration: RpeCoverage | None,
 ) -> str | None:
-    """Motivo "No calculable (...)" de monotonia/strain de una semana; None si se muestran.
+    """Motivo "No calculable (...)" de monotonia/strain de una semana CERRADA; None si se muestran.
 
     Unica fuente para el anexo del PDF y el Bloque 1 de Hoy. El modelo ya las
     anula en semanas con sesiones sin sRPE (Monotony_Status "incomplete_log").
     Ademas, con menos de MONOTONY_MIN_SESSIONS sesiones reportadas la SD de
     Foster queda casi fijada por la cantidad de ceros (1 sesion en 7 dias =>
     media/SD = 1/sqrt(6) = 0.408 sea cual sea la carga): no describe homogeneidad.
+    Una semana cerrada no lleva el pedido de registro de hoy (sin proyeccion).
     """
     if mono_row is None:
         return None
@@ -887,8 +892,7 @@ def monotony_gate(
     log_gated = str(mono_row.get("Monotony_Status") or "") == "incomplete_log"
     week_coverage = _coerce_float(mono_row.get("Cobertura_RPE_semana"))
     if log_gated and week_coverage is not None and week_coverage < COVERAGE_MIN - 1e-9:
-        projected = registration.register_text if registration is not None else ""
-        return f"No calculable ({week_gate_text(week_coverage, projected)})"
+        return f"No calculable ({week_gate_text(week_coverage)})"
     if log_gated:
         missing_week = int(_coerce_float(mono_row.get("Sesiones_sin_registro")) or 0)
         return f"No calculable ({missing_week} sesión(es) de la semana sin sRPE)"
@@ -903,9 +907,16 @@ def week_monotony_strain(
     week_start: object,
     sessions_registered: object,
 ) -> tuple[str, str]:
-    """(monotonia, strain) de la semana que empieza en `week_start`, con el texto del anexo."""
-    mono_row = _analysis_mono_row(state, athlete, {"analysis_week_start": week_start})
-    gate = monotony_gate(mono_row, sessions_registered, athlete_registration_coverage(state, athlete))
+    """(monotonia, strain) de la semana que empieza en `week_start`, con el texto del anexo.
+
+    Solo semanas cerradas (Foster 1998: media/DE de 7 dias). La semana en
+    curso devuelve "Semana en curso" en las dos.
+    """
+    start = pd.Timestamp(week_start).normalize()
+    if start >= _professional_week_start(pd.Timestamp(_professional_report_today()).normalize()):
+        return MONOTONY_OPEN_WEEK_TEXT, MONOTONY_OPEN_WEEK_TEXT
+    mono_row = _analysis_mono_row(state, athlete, {"analysis_week_start": start})
+    gate = monotony_gate(mono_row, sessions_registered)
     if gate:
         return gate, gate
     monotony = _coerce_float(mono_row.get("Monotonia")) if mono_row is not None else None
@@ -1230,38 +1241,68 @@ def _load_indices_calculable(
     return acwr_ok, mono_ok, strain_ok
 
 
+class LoadEvaluation(NamedTuple):
+    evaluable: bool
+    detail: str
+    code: str
+
+
+LOAD_INDICES_NOT_CALCULABLE = "indices"
+
+
 def _load_evaluability(
     state: dict[str, pd.DataFrame | None],
     athlete: str,
     internal_load: dict[str, object] | None = None,
-) -> tuple[bool, str]:
-    """(evaluable, motivo) de la carga interna para frases de estabilidad/tolerancia.
+) -> LoadEvaluation:
+    """(evaluable, motivo, codigo) de la carga interna para frases de estabilidad/tolerancia.
 
-    La deciden SOLO el RPE de 28 dias (`rpe_coverage`, >= 70% de las
-    sesiones) y el gate unico del ACWR (via `_load_indices_calculable`). El
-    bienestar nunca bloquea la carga: son senales distintas. No evaluable si
-    el RPE de 28 dias no llega al 70% o si ACWR, monotonia y strain son todos
-    no calculables: con huecos de registro la carga observada depende de los
-    huecos, no del entrenamiento.
+    El motivo es el del gate unico, a la fecha del gate (`athlete_load_block`):
+    dejo de entrenar, RPE < 70% de las sesiones de 28 dias A ESA FECHA,
+    historial corto o falta RPE en la ultima semana. El % de RPE de 28 dias a
+    hoy es el KPI del habito y nunca explica un bloqueo. El bienestar nunca
+    bloquea la carga. Tambien no evaluable si ACWR, monotonia y strain son
+    todos no calculables.
     """
-    registration = athlete_registration_coverage(state, athlete)
-    if registration is not None and (registration.inactive_text or not registration.meets):
-        return False, registration_gate_detail(registration)
+    block = athlete_load_block(state, athlete)
+    if block.code in (BLOCK_INACTIVE, BLOCK_LOW_COVERAGE):
+        return LoadEvaluation(False, block.text, block.code)
     try:
         indices = _load_indices_calculable(state, athlete, internal_load)
     except Exception:
         indices = (True, True, True)
     if not any(indices):
-        return False, "ACWR, monotonía y strain no calculables"
-    return True, ""
+        if block.code:
+            return LoadEvaluation(False, block.text, block.code)
+        return LoadEvaluation(False, "ACWR, monotonía y strain no calculables", LOAD_INDICES_NOT_CALCULABLE)
+    return LoadEvaluation(True, "", "")
 
 
-def _not_evaluable_text(detail: str) -> str:
-    # Atleta que dejo de entrenar: no es un problema de registro, es que no
-    # hay carga reciente que leer.
-    if detail.startswith(INACTIVE_TEXT.split("{")[0]):
+def _not_evaluable_text(detail: str, code: str = "") -> str:
+    """La frase del bloqueo. "No evaluable: cobertura insuficiente" SOLO si el motivo es RPE < 70%."""
+    detail = str(detail or "").strip()
+    if code == BLOCK_INACTIVE:
+        # Dejo de entrenar: no es un problema de registro, no hay carga reciente que leer.
         return f"{detail}."
-    return f"{LOAD_NOT_EVALUABLE_TEXT} ({detail})." if detail else f"{LOAD_NOT_EVALUABLE_TEXT}."
+    if code == BLOCK_LOW_COVERAGE:
+        return f"{LOAD_NOT_EVALUABLE_TEXT} ({detail})." if detail else f"{LOAD_NOT_EVALUABLE_TEXT}."
+    if code == BLOCK_SHORT_HISTORY:
+        return f"{detail}."
+    if code in (BLOCK_ACUTE_MISSING, BLOCK_NO_CHRONIC):
+        return f"ACWR no calculable: {detail}."
+    return f"No evaluable: {detail}." if detail else "No evaluable."
+
+
+LOAD_CROSS_UNAVAILABLE_TEXT = (
+    "Sin lectura de carga para cruzar con el bienestar (el motivo está en la sección de carga interna)."
+)
+# Monotonia y strain solo de semanas cerradas (Foster 1998: media/DE de los 7
+# dias; con la semana a medias el cociente es inestable).
+MONOTONY_OPEN_WEEK_TEXT = "Semana en curso"
+LOW_COVERAGE_WARNING = (
+    "Con cobertura baja, ACWR, monotonía y strain describen el registro y no la carga; "
+    "no usarlos para decidir carga hasta completar el registro."
+)
 
 
 LOAD_ZONE_NOT_EVALUABLE = "No evaluable"
@@ -1327,7 +1368,7 @@ def _gate_focus_row_load(
     """
     if row is None or row.empty:
         return row
-    evaluable, detail = _load_evaluability(state, athlete, internal_load)
+    evaluable, detail, _ = _load_evaluability(state, athlete, internal_load)
     gated = row.copy()
     gated["Carga evaluable"] = evaluable
     gated["Carga evaluable detalle"] = detail
@@ -1401,20 +1442,64 @@ def _athlete_acwr_reading(
     state: dict[str, pd.DataFrame | None],
     athlete: str,
     reference_date: object | None = None,
+    *,
+    present: bool = True,
 ):
-    """El gate unico (`load_monitoring.acwr_reading`) con el pedido de registro del atleta."""
+    """El gate unico (`load_monitoring.acwr_reading`) del atleta, con el motivo a la fecha del gate."""
     from modules.load_monitoring import acwr_reading
 
     reference = pd.Timestamp(reference_date if reference_date is not None else app_now()).normalize()
     acwr_df = (state.get("acwr_dict") or {}).get(athlete)
-    registration = athlete_registration_coverage(state, athlete, reference)
-    register_text = registration.register_text if registration is not None else ""
-    return acwr_reading(acwr_df, reference, register_text=register_text)
+    return acwr_reading(acwr_df, reference, present=present)
 
 
 def _athlete_acwr_coverage(state: dict[str, pd.DataFrame | None], athlete: str) -> RpeCoverage | None:
     """Cobertura de sRPE del atleta a la fecha del ACWR que se muestra (la misma que lo gatea)."""
     return _athlete_acwr_reading(state, athlete).coverage
+
+
+class LoadBlock(NamedTuple):
+    """Por que la carga del atleta no se lee: codigo (BLOCK_*), texto y detalle."""
+
+    code: str
+    text: str
+    detail: str
+
+
+def athlete_load_block(
+    state: dict[str, pd.DataFrame | None],
+    athlete: str,
+    reference_date: object | None = None,
+) -> LoadBlock:
+    """El motivo unico del bloqueo de la carga (PR X), a la fecha del gate.
+
+    Lo consumen la pag. 2, el ejecutivo, la lectura final, disponibilidad,
+    Hoy, Atleta > Carga y bienestar, Resumen, Recorrido y Equipo:
+    - dejo de entrenar (14+ dias): "Sin entrenamientos desde dd/mm"; detalle,
+      el motivo del gate a esa fecha si el ultimo ACWR estaba bloqueado;
+    - historial < 28 d: "Historial de RPE corto (25 de 28 días): ACWR desde ~dd/mm si seguís registrando";
+    - cobertura < 70% a la fecha del gate: "RPE en 33% de las sesiones al 19/11 (3/9), mínimo 70%";
+    - faltantes en la ultima semana: "falta RPE en la última semana".
+    ("", "", "") si el ACWR vale o no hay carga.
+    """
+    # La fecha del reporte (la misma que la pag. 2 y el registro de 28 dias).
+    reference = reference_date if reference_date is not None else _professional_report_today()
+    reading = _athlete_acwr_reading(state, athlete, reference)
+    code = reading.block_code
+    if code == BLOCK_INACTIVE:
+        return LoadBlock(code, reading.inactive_text, reading.reason if reading.gated else "")
+    if code:
+        return LoadBlock(code, reading.reason, "")
+    return LoadBlock("", "", "")
+
+
+def _block_confidence_reason(block: LoadBlock) -> str:
+    """El motivo del bloqueo para "Nivel de confianza" (minuscula inicial, sin proyeccion)."""
+    if block.code == BLOCK_SHORT_HISTORY:
+        text = block.text.split(":")[0]
+    else:
+        text = block.text
+    return text[:1].lower() + text[1:] if text and not text.startswith("RPE") else text
 
 
 def professional_load_line(
@@ -1437,14 +1522,16 @@ def professional_load_line(
         # Sin sRPE ni indices no hay cobertura que evaluar: faltan datos.
         return f"{_professional_status_label('missing')}."
     if load_payload.get("load_evaluable") is False:
-        return _not_evaluable_text(str(load_payload.get("load_eval_detail") or ""))
+        return _not_evaluable_text(
+            str(load_payload.get("load_eval_detail") or ""), str(load_payload.get("load_eval_code") or "")
+        )
     acwr = professional_acwr_reading(state, athlete)
-    if acwr["gated"]:
-        return f"ACWR no calculable: {acwr['reason']}."
     parts = []
-    if _has_text(rows.get("ACWR EWMA")):
+    if acwr["gated"]:
+        parts.append(_not_evaluable_text(str(acwr["reason"]), str(acwr["gate_code"])).rstrip("."))
+    elif _has_text(rows.get("ACWR EWMA")):
         parts.append(_acwr_labeled(rows["ACWR EWMA"]))
-    if _has_text(rows.get("Monotonía")):
+    if _has_text(rows.get("Monotonía")) and _coerce_float(rows.get("Monotonía")) is not None:
         parts.append(f"Monotonía {rows['Monotonía']}")
     return ". ".join(parts) + "." if parts else ""
 
@@ -1479,6 +1566,7 @@ def athlete_load_readout(state: dict[str, pd.DataFrame | None], athlete: str) ->
         "load_line": professional_load_line(state, athlete, payload),
         "final_reading": str(payload.get("risk_line") or ""),
         "evaluable": payload.get("load_evaluable"),
+        "block": athlete_load_block(state, athlete),
     }
 
 
@@ -1505,6 +1593,7 @@ def professional_acwr_reading(
     athlete: str,
     *,
     reference_date: object | None = None,
+    present: bool = True,
 ) -> dict[str, object]:
     """El ACWR de toda la app: PDF (pag. 2, su grafico y el anexo), Recorrido, Carga, Resumen, Hoy y Equipo.
 
@@ -1518,10 +1607,18 @@ def professional_acwr_reading(
     - text: la fila "ACWR EWMA" del anexo y la linea de la pag. 2
       ("No calculable (motivo)" si esta bloqueado).
     `reference_date`: hoy por defecto; Hoy la usa con la semana elegida.
+    `present=False` (semana cerrada): sin proyecciones ("estable desde ~",
+    "ACWR desde ~").
     """
-    reading = _athlete_acwr_reading(state, athlete, reference_date)
+    reading = _athlete_acwr_reading(state, athlete, reference_date, present=present)
     display = reading.display_text
-    if reading.gated:
+    if reading.gated and reading.inactive_text:
+        # "Sin entrenamientos desde 19/11 (último ACWR no calculable: ...)".
+        text = display
+    elif reading.gated and reading.code == BLOCK_SHORT_HISTORY:
+        # "Historial de RPE corto (25 de 28 días): ACWR desde ~dd/mm ...": ya nombra el ACWR.
+        text = reading.reason
+    elif reading.gated:
         text = f"No calculable ({reading.reason})"
     elif reading.value is None:
         text = PDF_MISSING_TEXT
@@ -1530,6 +1627,8 @@ def professional_acwr_reading(
     return {
         "gated": reading.gated,
         "reason": reading.reason,
+        "gate_code": reading.code,
+        "block_code": reading.block_code,
         "value": reading.value,
         "date": reading.date,
         "forming": reading.forming,
@@ -7000,6 +7099,42 @@ def _athlete_training_ledger(state: dict[str, pd.DataFrame | None], athlete: str
     return pd.DatetimeIndex(ledger).normalize()
 
 
+def sessions_without_rpe(
+    state: dict[str, pd.DataFrame | None],
+    athlete: str,
+    start: object | None = None,
+    end: object | None = None,
+) -> pd.DatetimeIndex:
+    """Dias con sesion en TeamBuildr (Raw Workouts) y sin sRPE, entre `start` y `end`.
+
+    Son sesiones entrenadas, no descansos: el grafico diario las marca
+    ("sesión sin RPE"), como el anexo marca "Estimada (sin sRPE)". Incluye las
+    previas al primer sRPE, que el modelo diario (`calc_acwr`) no ve.
+    """
+    # Historial completo (no la ventana de la sesion): el grafico puede pedir
+    # sesiones de hace 8 semanas.
+    raw = _individual_raw_history(state)
+    try:
+        ledger = training_dates_for_athlete(raw, athlete) if raw is not None else None
+    except Exception:
+        ledger = None
+    if ledger is None or len(ledger) == 0:
+        return pd.DatetimeIndex([])
+    ledger = pd.DatetimeIndex(ledger).normalize()
+    rpe_df = _individual_history_frame(state, "rpe_history_df", "rpe_df")
+    logged: set[pd.Timestamp] = set()
+    if rpe_df is not None and not rpe_df.empty and {"Athlete", "Date", "sRPE"}.issubset(rpe_df.columns):
+        rows = rpe_df[_professional_athlete_mask(rpe_df["Athlete"], athlete)]
+        srpe = pd.to_numeric(rows["sRPE"], errors="coerce")
+        logged = set(pd.to_datetime(rows.loc[srpe > 0, "Date"], errors="coerce").dropna().dt.normalize())
+    days = pd.DatetimeIndex(sorted(day for day in ledger.unique() if day not in logged))
+    if start is not None:
+        days = days[days >= pd.Timestamp(start).normalize()]
+    if end is not None:
+        days = days[days <= pd.Timestamp(end).normalize()]
+    return days
+
+
 def _week_session_coverage(
     ledger: pd.DatetimeIndex | None,
     srpe_dates: pd.Series | pd.DatetimeIndex | list,
@@ -7065,6 +7200,15 @@ def internal_load_weekly_srpe_text(internal_load: dict[str, object], total: obje
     if with_srpe is None:
         with_srpe = _coerce_float(internal_load.get("sessions_registered"))
     return weekly_srpe_text(total, done, with_srpe)
+
+
+def _point_missing_frac(point: dict[str, object]) -> float:
+    """Fraccion de sesiones sin sRPE de una semana: la del modelo o la del registro de sesiones, la mayor."""
+    model = float(point.get("missing_frac") or 0.0)
+    done = _coerce_float(point.get("sessions_done"))
+    with_srpe = _coerce_float(point.get("sessions_with_srpe"))
+    ledger = 1.0 - with_srpe / done if done and with_srpe is not None else 0.0
+    return max(model, ledger)
 
 
 def _build_professional_internal_load_context(
@@ -7243,9 +7387,11 @@ def _build_professional_internal_load_context(
     # Ademas las dos semanas deben ser consecutivas: las semanas sin ningun
     # sRPE no entran a `weekly_points`, y "vs semana previa" terminaba
     # comparando contra una semana de hace 14 dias o mas.
+    # La fraccion sin sRPE sale tambien del registro de TeamBuildr: el modelo
+    # diario arranca en el primer sRPE y no ve las sesiones previas sin RPE.
     change_comparable = (
         len(weekly_points) >= 2
-        and all(float(point.get("missing_frac") or 0.0) <= ACWR_MAX_MISSING_FRAC_ACUTE for point in weekly_points[-2:])
+        and all(_point_missing_frac(point) <= ACWR_MAX_MISSING_FRAC_ACUTE for point in weekly_points[-2:])
         and (pd.Timestamp(weekly_points[-1]["week_start"]) - pd.Timestamp(weekly_points[-2]["week_start"])).days == 7
     )
     if analysis_scope == "last_complete_week" and len(weekly_points) >= 2 and change_comparable:
@@ -9086,45 +9232,59 @@ def _build_professional_load_tolerance_payload(
         change_text = _professional_number_text(internal_load.get("weekly_change"), digits=0, unit="UA")
 
     acwr_reading = professional_acwr_reading(state, athlete)
-    acwr_gated, acwr_gate_reason = bool(acwr_reading["gated"]), str(acwr_reading["reason"] or "")
-    gate_text = f"No calculable ({acwr_gate_reason})" if acwr_gated else None
+    acwr_gated = bool(acwr_reading["gated"])
     registration = athlete_registration_coverage(state, athlete)
+    # El motivo unico del bloqueo, a la fecha del gate (no el % de RPE de hoy).
+    # La evaluabilidad sale del mismo motivo; si dice inactivo o RPE < 70%, la
+    # lectura usa su texto (un solo calculo para la linea "Carga:" y esta).
+    block = athlete_load_block(state, athlete)
+    evaluation = _load_evaluability(state, athlete, internal_load)
+    if evaluation.code in (BLOCK_INACTIVE, BLOCK_LOW_COVERAGE):
+        block = LoadBlock(evaluation.code, evaluation.detail, block.detail if block.code == evaluation.code else "")
 
     sessions_this_week = _coerce_float(internal_load.get("sessions_registered"))
-    monotony_gate_text = monotony_gate(mono_row, sessions_this_week, registration)
+    week_open = str(internal_load.get("analysis_scope") or "") == "current_week_partial"
+    monotony_gate_text = MONOTONY_OPEN_WEEK_TEXT if week_open else monotony_gate(mono_row, sessions_this_week)
     monotony_gated = monotony_gate_text is not None
     monotony_log_gated = mono_row is not None and str(mono_row.get("Monotony_Status") or "") == "incomplete_log"
-    monotony_sessions_gated = monotony_gated and not monotony_log_gated
+    monotony_sessions_gated = monotony_gated and not monotony_log_gated and not week_open
 
-    # Primero los avisos de datos faltantes; despues, solo si no hubo
-    # ninguno, la lectura interpretativa de la carga.
-    risk_line: str | None = None
-    if acwr_gated:
-        coverage_pct = (
-            f"RPE en {registration.pct:.0f}% de las sesiones de 28 días (mínimo 70%). "
-            if registration is not None and registration.pct is not None
-            else ""
-        )
-        risk_line = (
-            f"ACWR no calculable: {coverage_pct}{acwr_gate_reason}. Con cobertura baja, ACWR, monotonía y strain "
-            "describen el registro y no la carga; no usarlos para decidir carga hasta completar el registro."
-        )
+    monotony_sentence = ""
+    if week_open:
+        monotony_sentence = "La semana actual sigue abierta; usar el acumulado parcial solo como señal operativa."
     elif monotony_log_gated:
-        risk_line = (
+        monotony_sentence = (
             "La semana analizada tiene sesiones entrenadas sin sRPE: la monotonía y el strain no se calculan "
             "porque los días sin reporte entrarían como carga 0."
         )
     elif monotony_sessions_gated:
-        risk_line = (
-            f"Solo {int(sessions_this_week)} sesión(es) con sRPE esta semana: la monotonía y el strain no son "
+        monotony_sentence = (
+            f"Solo {int(sessions_this_week)} sesión(es) con sRPE en la semana analizada: la monotonía y el strain no son "
             "interpretables con tan pocos días (la SD queda fija por aritmética, no refleja homogeneidad real)."
         )
-    elif str(internal_load.get("analysis_scope") or "") == "current_week_partial":
-        risk_line = "La semana actual sigue abierta; usar el acumulado parcial solo como señal operativa."
+
+    # Primero el motivo del bloqueo (el que decidio el gate); despues los
+    # avisos de monotonia; solo sin ninguno, la lectura interpretativa.
+    risk_line: str | None = None
+    if block.code == BLOCK_INACTIVE:
+        risk_line = f"{block.text}." + (f" Último ACWR no calculable: {block.detail}." if block.detail else "")
+    elif block.code == BLOCK_LOW_COVERAGE:
+        register = registration.register_text if registration is not None else ""
+        risk_line = " ".join(
+            part for part in (
+                _not_evaluable_text(block.text, block.code),
+                LOW_COVERAGE_WARNING,
+                f"{register}." if register else "",
+            ) if part
+        )
+    elif block.code:
+        risk_line = " ".join(part for part in (_not_evaluable_text(block.text, block.code), monotony_sentence) if part)
+    elif monotony_sentence:
+        risk_line = monotony_sentence
     # Cobertura no verde o sin ningun indice calculable: ninguna frase de
     # estabilidad ni tolerancia (los avisos de datos faltantes de arriba se
     # mantienen porque son mas especificos).
-    load_evaluable, load_eval_detail = _load_evaluability(state, athlete, internal_load)
+    load_evaluable, load_eval_detail, load_eval_code = evaluation
     has_load_reading = weekly_total is not None or any(
         value is not None for value in (acwr_value, monotony_value, strain_value)
     )
@@ -9132,7 +9292,7 @@ def _build_professional_load_tolerance_payload(
         if not has_load_reading:
             risk_line = "Faltan datos para valorar la tolerancia de carga."
         elif not load_evaluable:
-            risk_line = _not_evaluable_text(load_eval_detail)
+            risk_line = _not_evaluable_text(load_eval_detail, load_eval_code)
         elif acwr_value is not None and acwr_value > 1.5:
             risk_line = "La carga reciente luce alta y con riesgo de acumulación; revisar densidad, calendario y tolerancia."
         elif monotony_value is not None and monotony_value > 2.0:
@@ -9145,17 +9305,18 @@ def _build_professional_load_tolerance_payload(
             risk_line = "ACWR, monotonía y strain disponibles: lectura conservadora compatible con control de carga si el wellness y la calidad de sesión acompañan."
         else:
             risk_line = "La carga reciente parece estable y compatible con seguimiento normal del bloque."
-    elif not load_evaluable:
-        # El aviso especifico (ACWR/monotonia no calculable) se conserva, pero
-        # la lectura empieza diciendo que la carga no es evaluable.
-        risk_line = f"{_not_evaluable_text(load_eval_detail)} {risk_line}"
+    elif not load_evaluable and not block.code:
+        # El aviso especifico (monotonia no calculable) se conserva, pero la
+        # lectura empieza diciendo que la carga no es evaluable.
+        risk_line = f"{_not_evaluable_text(load_eval_detail, load_eval_code)} {risk_line}"
 
     weekly_total_text = internal_load_weekly_srpe_text(internal_load, weekly_total)
 
     rows = [
         ("Semana analizada", safe_value(internal_load.get("analysis_week_label"))),
         ("sRPE semanal", weekly_total_text),
-        ("Cambio vs semana previa", gate_text if acwr_gated else change_text),
+        # La comparacion semanal no depende del ACWR: nunca su motivo de bloqueo.
+        ("Cambio vs semana previa", change_text),
         ("Sesiones con sRPE (semana)", safe_value(internal_load.get("sessions_registered"))),
         (
             "RPE registrado (28 d)",
@@ -9181,6 +9342,7 @@ def _build_professional_load_tolerance_payload(
         "risk_line": risk_line,
         "load_evaluable": load_evaluable,
         "load_eval_detail": load_eval_detail,
+        "load_eval_code": load_eval_code,
         "has_load_reading": has_load_reading,
         "weekly_points": internal_load.get("weekly_points", []),
         "analysis_scope": internal_load.get("analysis_scope"),
@@ -9248,7 +9410,7 @@ def _build_professional_wellness_availability_payload(
     stress_mean = _coerce_float(summary.get("stress_mean"))
     pain_mean = _coerce_float(summary.get("pain_mean"))
     sleep_mean = _coerce_float(summary.get("sleep_mean"))
-    load_evaluable, load_eval_detail = _load_evaluability(state, athlete, internal_load)
+    load_evaluable = _load_evaluability(state, athlete, internal_load).evaluable
     compatibility = "Faltan datos suficientes para cruzar wellness, disponibilidad y carga."
     if wellness_context.get("state") == "partial":
         compatibility = "Datos parciales de wellness/disponibilidad: usar la lectura como señal preliminar y no como tendencia cerrada."
@@ -9256,7 +9418,8 @@ def _build_professional_wellness_availability_payload(
         compatibility = "Wellness/disponibilidad disponible, pero sin carga interna reciente conviene usarlo solo como contexto parcial."
     elif not load_evaluable:
         # Sin carga evaluable no se puede afirmar estabilidad ni tolerancia.
-        compatibility = _not_evaluable_text(load_eval_detail)
+        # Disponibilidad no repite la lectura de carga: remite a su seccion.
+        compatibility = LOAD_CROSS_UNAVAILABLE_TEXT
     elif weekly_change_pct is not None and weekly_change_pct > 10 and (
         _professional_wellness_high(stress_mean, scales.get("stress"))
         or _professional_wellness_high(pain_mean, scales.get("pain"))
@@ -9525,14 +9688,6 @@ def _professional_data_confidence_label(
     return "Baja"
 
 
-def _athlete_rpe_short(state: dict[str, pd.DataFrame | None], athlete: str) -> RpeCoverage | None:
-    """Cobertura de RPE de 28 dias si bloquea la carga (< 70% o sin entrenar 14+ dias); None si no."""
-    registration = athlete_registration_coverage(state, athlete)
-    if registration is None or (registration.meets and not registration.inactive_text):
-        return None
-    return registration
-
-
 def _professional_confidence_reasons(
     state: dict[str, pd.DataFrame | None],
     athlete: str,
@@ -9547,10 +9702,10 @@ def _professional_confidence_reasons(
         reasons.append("sin evaluaciones físicas")
     elif evaluation == "partial":
         reasons.append("evaluaciones físicas incompletas")
-    short = _athlete_rpe_short(state, athlete)
-    if short is not None:
-        detail = registration_gate_detail(short)
-        reasons.append("sin" + detail[3:] if detail.startswith("Sin ") else detail)
+    # El motivo del bloqueo de la carga, a la fecha del gate (no el % de hoy).
+    block = athlete_load_block(state, athlete)
+    if block.code:
+        reasons.append(_block_confidence_reason(block))
     if str(training_context.get("state") or "") not in {"available", ""}:
         reasons.append("registro de entrenamiento incompleto")
     wellness_state = str(wellness_payload.get("state") or "")
@@ -12238,7 +12393,7 @@ def _generate_professional_profile_pdf_reportlab(
                 ),
                 secondary_y=True,
             )
-            fig.add_hline(y=2.0, line_dash="dash", line_color="#E8C84A", annotation_text="Umbral monotonía", secondary_y=True)
+            fig.add_hline(y=2.0, line_dash="dash", line_color="#E8C84A", annotation_text="referencia Foster 1998 (2.0)", secondary_y=True)
             fig.update_layout(height=420, margin=dict(l=44, r=28, t=48, b=40), showlegend=False)
             fig.update_yaxes(title_text="Strain", secondary_y=False)
             fig.update_yaxes(title_text="Monotonía", secondary_y=True)
@@ -13702,6 +13857,8 @@ def build_individual_report_payload(
         audience=audience,
         imtp_step=imtp_step,
         rpe_step=registration.register_text if rpe_low else None,
+        # Dejo de entrenar (14+ dias): no se le pide registrar RPE.
+        training_active=not (registration is not None and registration.inactive_text),
     )
     next_evaluation = ar.next_evaluation_line(evaluation_dates[-1], today) if evaluation_dates else None
     if next_evaluation and next_evaluation.startswith("Ya corresponde") and has_evaluation and (not has_comparison or staleness):

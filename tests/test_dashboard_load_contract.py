@@ -18,6 +18,7 @@ mismo estado de sesion) y contra el texto del PDF profe:
 
 from __future__ import annotations
 
+import html
 import importlib
 import os
 import re
@@ -26,6 +27,7 @@ import unicodedata
 import unittest
 import uuid
 from contextlib import ExitStack
+from html.parser import HTMLParser
 from io import BytesIO
 from pathlib import Path
 from unittest import mock
@@ -78,7 +80,75 @@ def _texts(at: AppTest) -> str:
     return _plain(" ".join(parts))
 
 
-class DashboardLoadContractTest(unittest.TestCase):
+class _HoyTableParser(HTMLParser):
+    """Filas de la tabla HTML del Bloque 1 de Hoy (`data-table="hoy-carga-semanal"`)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.rows: list[list[tuple[str, int]]] = []
+        self.header: list[str] = []
+        self._cell: list[str] | None = None
+        self._span = 1
+        self._in_head = False
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "thead":
+            self._in_head = True
+        elif tag == "tr" and not self._in_head:
+            self.rows.append([])
+        elif tag in ("td", "th"):
+            self._cell, self._span = [], int(attrs.get("colspan") or 1)
+
+    def handle_endtag(self, tag):
+        if tag == "thead":
+            self._in_head = False
+        elif tag in ("td", "th") and self._cell is not None:
+            text = html.unescape("".join(self._cell)).strip()
+            if tag == "th":
+                self.header.append(text)
+            else:
+                self.rows[-1].append((text, self._span))
+            self._cell = None
+
+    def handle_data(self, data):
+        if self._cell is not None:
+            self._cell.append(data)
+
+
+def _hoy_table(at: AppTest) -> pd.DataFrame:
+    """Bloque 1 de Hoy: una fila por atleta; `_span` es el mensaje unico de una fila bloqueada."""
+    source = next((str(m.value) for m in at.markdown if 'data-table="hoy-carga-semanal"' in str(m.value)), None)
+    if source is None:
+        raise AssertionError("No esta la tabla del Bloque 1 de Hoy")
+    parser = _HoyTableParser()
+    parser.feed(source)
+    records = []
+    for cells in parser.rows:
+        record: dict[str, object] = {"_span": None}
+        index = 0
+        for text, span in cells:
+            if span > 1:
+                record["_span"] = text
+                for column in parser.header[index : index + span]:
+                    record[column] = None
+            else:
+                record[parser.header[index]] = text
+            index += span
+        records.append(record)
+    return pd.DataFrame(records, columns=[*parser.header, "_span"], dtype=object).where(lambda f: f.notna(), None)
+
+
+class _ContractCase(unittest.TestCase):
+    """AppTest sobre un store sintetico con el reloj congelado; PDF profe y readout por atleta."""
+
+    NOW = NOW
+    ATHLETES: tuple[str, ...] = ()
+
+    @classmethod
+    def _seed(cls, local_store) -> None:
+        raise NotImplementedError
+
     @classmethod
     def setUpClass(cls) -> None:
         cls._stack = ExitStack()
@@ -90,14 +160,9 @@ class DashboardLoadContractTest(unittest.TestCase):
         import local_store
 
         importlib.reload(local_store)
-        cut_raw, cut_rpe = _cut_frames()
-        local_store.save_dataset("jump_df", _raw_takes())
-        local_store.save_dataset("athlete_profile_df", _profiles())
-        local_store.save_dataset("rpe_df", pd.concat([_rpe(), cut_rpe], ignore_index=True))
-        local_store.save_dataset("raw_df", pd.concat([_raw(), cut_raw], ignore_index=True))
-        local_store.save_dataset("wellness_df", _wellness())
+        cls._seed(local_store)
 
-        cls._stack.enter_context(frozen_app_now(NOW))
+        cls._stack.enter_context(frozen_app_now(cls.NOW))
         cls.journeys: dict[str, dict] = {}
         import modules.journey_component as journey_component
 
@@ -113,11 +178,11 @@ class DashboardLoadContractTest(unittest.TestCase):
             "weekly_summaries", "athlete_profile_df", "rep_load_df",
         ) if key in cls.at.session_state}
         cls.state = state
-        cls.readout = {name: rg.athlete_load_readout(dict(state), name) for name in ATHLETES}
+        cls.readout = {name: rg.athlete_load_readout(dict(state), name) for name in cls.ATHLETES}
         cls.pdf: dict[str, list[str]] = {}
         from pypdf import PdfReader
 
-        for name in ATHLETES:
+        for name in cls.ATHLETES:
             pdf = rg.generate_visual_report_pdf(dict(state), name, "profe")
             cls.pdf[name] = [_plain(page.extract_text() or "") for page in PdfReader(BytesIO(pdf)).pages]
 
@@ -154,9 +219,50 @@ class DashboardLoadContractTest(unittest.TestCase):
         index = next(i for i, page in enumerate(pages) if "tolerancia de carga" in page)
         return " ".join(pages[index : index + 2])
 
-    # ── PDF: el payload es lo que se imprime ──────────────────────────
+    def _hoy_week_row(self, athlete: str, week_label: str) -> pd.Series:
+        week = pd.Timestamp(pd.to_datetime(str(week_label).split(" - ")[0], dayfirst=True))
+        self._view("Hoy")
+        self.at.selectbox(key="decision_week").set_value(week).run()
+        self.assertFalse(self.at.exception, self.at.exception)
+        return _row(_hoy_table(self.at), athlete)
+
+    def _assert_hoy_current_row(self, row: pd.Series, readout: dict) -> None:
+        """Semana en curso: un solo mensaje si esta bloqueado (= linea "Carga:" del PDF); sin monotonia."""
+        if row["_span"]:
+            self.assertTrue(readout["acwr"]["gated"] or readout["block"].code)
+            self.assertEqual(row["_span"], readout["load_line"])
+            self.assertEqual(sum(str(value).count(readout["load_line"]) for value in row.values), 1)
+            return
+        self.assertEqual(row["ACWR EWMA (contexto)"], readout["acwr"]["display"])
+        self.assertEqual(row["Lectura de carga (PDF)"], readout["load_line"])
+        self.assertEqual((row["Monotonía"], row["Strain"]), (rg.MONOTONY_OPEN_WEEK_TEXT,) * 2)
+
+    def _assert_hoy_closed_row(self, row: pd.Series, readout: dict) -> None:
+        """Semana cerrada: monotonia/strain del anexo; sin proyecciones."""
+        cells = " ".join(str(value) for value in row.values if value is not None)
+        self.assertNotIn("estable desde", cells)
+        self.assertNotIn("ACWR desde ~", cells)
+        self.assertNotIn("Registrá tu RPE", cells)
+        if row["_span"]:
+            self.assertIn(readout["monotony_text"], row["_span"])
+        else:
+            self.assertEqual(row["Monotonía"], readout["monotony_text"])
+            self.assertEqual(row["Strain"], readout["strain_text"])
+
+    def _carga_card(self) -> str:
+        """La tarjeta "Lectura de carga" de Atleta > Carga y bienestar (texto plano)."""
+        for element in self.at.markdown:
+            text = _plain(element.value)
+            if text.startswith("lectura de carga carga "):
+                return text[len("lectura de carga carga "):]
+        raise AssertionError("No esta la tarjeta Lectura de carga")
+
+
+class _GenericChecks:
+    """Contrato dashboard = PDF que vale para cualquier store (usa `self.ATHLETES`)."""
+
     def test_readout_is_what_the_pdf_prints(self) -> None:
-        for athlete in ATHLETES:
+        for athlete in self.ATHLETES:
             with self.subTest(athlete=athlete):
                 readout = self.readout[athlete]
                 executive = self._pdf_exec(athlete)
@@ -170,45 +276,8 @@ class DashboardLoadContractTest(unittest.TestCase):
                 self.assertIn(_plain(f"Strain {readout['strain_text']}"), annex)
                 self.assertIn(_plain(readout["final_reading"]), annex)
 
-    # ── Hoy ───────────────────────────────────────────────────────────
-    def test_hoy_registration_kpi(self) -> None:
-        self._view("Hoy")
-        table = _table_with(self.at, "Para ver su carga")
-        for athlete in ATHLETES:
-            with self.subTest(athlete=athlete):
-                readout, row = self.readout[athlete], _row(table, athlete)
-                self.assertEqual(row["RPE %"], round(readout["rpe_pct"], 0))
-                self.assertEqual(row["Bienestar %"], round(readout["wellness_pct"], 0))
-        self.assertEqual(_row(table, CUT)["Para ver su carga"], INACTIVE)
-
-    def test_hoy_weekly_block_current_week(self) -> None:
-        self._view("Hoy")
-        table = _table_with(self.at, "ACWR EWMA (contexto)")
-        for athlete in (COHORT, LOW):  # Mateo no entreno esta semana: no tiene fila.
-            with self.subTest(athlete=athlete):
-                readout, row = self.readout[athlete], _row(table, athlete)
-                self.assertEqual(row["ACWR EWMA (contexto)"], readout["acwr"]["display"])
-                self.assertEqual(row["Lectura de carga (PDF)"], readout["load_line"])
-        self.assertTrue(table[table["Atleta"].astype(str).str.startswith(CUT)].empty)
-
-    def test_hoy_weekly_block_in_the_pdf_week(self) -> None:
-        """Monotonia/strain de Hoy en la semana analizada del PDF == anexo."""
-        for athlete in ATHLETES:
-            with self.subTest(athlete=athlete):
-                readout = self.readout[athlete]
-                week = pd.Timestamp(pd.to_datetime(readout["week_label"].split(" - ")[0], dayfirst=True))
-                self._view("Hoy")
-                self.at.selectbox(key="decision_week").set_value(week).run()
-                self.assertFalse(self.at.exception, self.at.exception)
-                row = _row(_table_with(self.at, "ACWR EWMA (contexto)"), athlete)
-                self.assertEqual(str(row["Monotonia"]), readout["monotony_text"])
-                self.assertEqual(str(row["Strain"]), readout["strain_text"])
-        self._view("Hoy")
-        self.at.selectbox(key="decision_week").set_value(self.at.selectbox(key="decision_week").options[0]).run()
-
-    # ── Atleta ────────────────────────────────────────────────────────
     def test_atleta_resumen_card(self) -> None:
-        for athlete in ATHLETES:
+        for athlete in self.ATHLETES:
             with self.subTest(athlete=athlete):
                 self._athlete_tab(athlete, "Resumen")
                 text, readout = _texts(self.at), self.readout[athlete]
@@ -217,7 +286,7 @@ class DashboardLoadContractTest(unittest.TestCase):
                 self.assertIn(_plain(f"Carga: {readout['load_line']}"), text)
 
     def test_atleta_carga_y_bienestar(self) -> None:
-        for athlete in ATHLETES:
+        for athlete in self.ATHLETES:
             with self.subTest(athlete=athlete):
                 self._athlete_tab(athlete, "Carga y bienestar")
                 readout = self.readout[athlete]
@@ -233,12 +302,13 @@ class DashboardLoadContractTest(unittest.TestCase):
                 )
                 self.assertIn(_plain(readout["registration_text"]), text)
                 self.assertIn(_plain(f"ACWR EWMA: {readout['acwr']['text']}"), text)
-                self.assertIn(_plain(f"Carga: {readout['load_line']}"), text)
+                # La tarjeta "Lectura de carga" dice lo mismo que la linea "Carga:" del PDF.
+                self.assertEqual(self._carga_card(), _plain(readout["load_line"]))
                 if readout["register_text"]:
                     self.assertIn(_plain(readout["register_text"]), text)
 
     def test_atleta_recorrido(self) -> None:
-        for athlete in ATHLETES:
+        for athlete in self.ATHLETES:
             with self.subTest(athlete=athlete):
                 self._athlete_tab(athlete, "Recorrido")
                 journey, readout = self.journeys[athlete], self.readout[athlete]
@@ -250,14 +320,13 @@ class DashboardLoadContractTest(unittest.TestCase):
                 rpe = readout["registration"].rpe
                 self.assertTrue(any(line.startswith(f"RPE registrado en {rpe.pct:.0f}% ") for line in load["lines"]))
 
-    # ── Equipo ────────────────────────────────────────────────────────
     def test_equipo_carga_del_grupo(self) -> None:
         self._view("Equipo")
         self.at.session_state["equipo_tab"] = "Carga del grupo"
         self.at.run()
         self.assertFalse(self.at.exception, self.at.exception)
         table = _table_with(self.at, "Lectura de carga")
-        for athlete in ATHLETES:
+        for athlete in self.ATHLETES:
             with self.subTest(athlete=athlete):
                 readout, row = self.readout[athlete], _row(table, athlete)
                 self.assertEqual(row["RPE 28 d"], f"{readout['rpe_pct']:.0f}%")
@@ -266,6 +335,70 @@ class DashboardLoadContractTest(unittest.TestCase):
                 self.assertEqual(row["Monotonía"], readout["monotony_text"])
                 self.assertEqual(row["Strain"], readout["strain_text"])
                 self.assertEqual(row["Lectura de carga"], readout["load_line"])
+
+
+class DashboardLoadContractTest(_GenericChecks, _ContractCase):
+    ATHLETES = ATHLETES
+
+    @classmethod
+    def _seed(cls, local_store) -> None:
+        cut_raw, cut_rpe = _cut_frames()
+        local_store.save_dataset("jump_df", _raw_takes())
+        local_store.save_dataset("athlete_profile_df", _profiles())
+        local_store.save_dataset("rpe_df", pd.concat([_rpe(), cut_rpe], ignore_index=True))
+        local_store.save_dataset("raw_df", pd.concat([_raw(), cut_raw], ignore_index=True))
+        local_store.save_dataset("wellness_df", _wellness())
+
+    # ── PDF: el payload es lo que se imprime ──────────────────────────
+    # ── Hoy ───────────────────────────────────────────────────────────
+    def test_hoy_registration_kpi(self) -> None:
+        self._view("Hoy")
+        table = _table_with(self.at, "Para ver su carga")
+        for athlete in ATHLETES:
+            with self.subTest(athlete=athlete):
+                readout, row = self.readout[athlete], _row(table, athlete)
+                self.assertEqual(row["RPE %"], round(readout["rpe_pct"], 0))
+                self.assertEqual(row["Bienestar %"], round(readout["wellness_pct"], 0))
+        self.assertEqual(_row(table, CUT)["Para ver su carga"], INACTIVE)
+
+    def test_hoy_weekly_block_current_week(self) -> None:
+        self._view("Hoy")
+        table = _hoy_table(self.at)
+        for athlete in (COHORT, LOW):  # Mateo no entreno esta semana: no tiene fila.
+            with self.subTest(athlete=athlete):
+                self._assert_hoy_current_row(_row(table, athlete), self.readout[athlete])
+        self.assertTrue(table[table["Atleta"].astype(str).str.startswith(CUT)].empty)
+
+    def test_hoy_weekly_block_in_the_pdf_week(self) -> None:
+        """Monotonia/strain de Hoy en la semana analizada del PDF == anexo; semana cerrada sin proyeccion."""
+        for athlete in ATHLETES:
+            with self.subTest(athlete=athlete):
+                readout = self.readout[athlete]
+                row = self._hoy_week_row(athlete, readout["week_label"])
+                self._assert_hoy_closed_row(row, readout)
+        self._view("Hoy")
+        self.at.selectbox(key="decision_week").set_value(self.at.selectbox(key="decision_week").options[0]).run()
+
+    # ── Atleta ────────────────────────────────────────────────────────
+    # ── Equipo ────────────────────────────────────────────────────────
+    def test_equipo_tabs_render_without_form_error(self) -> None:
+        """Equipo > Mapa y cuadrantes / Carga del grupo / Rankings sin excepciones.
+
+        El "st.button() can't be used in an st.form()" que aparecio en un smoke
+        test (PR #59) no es de la app ni de AppTest: ese script hacia
+        `from app import EQUIPO_TABS`, que ejecuta app.py entero como modulo
+        fuera del runner (sidebar y su st.form incluidos) y deja el contexto
+        del form colgado en el hilo; la corrida siguiente fallaba en el primer
+        st.button del sidebar. Verificado tambien en el navegador (editar y
+        guardar metas, exclusiones, cambiar de pestana): sin errores. Los tests
+        no deben importar app.py; se navega con AppTest.
+        """
+        self._view("Equipo")
+        for tab in ("Mapa y cuadrantes", "Carga del grupo", "Rankings"):
+            with self.subTest(tab=tab):
+                self.at.session_state["equipo_tab"] = tab
+                self.at.run()
+                self.assertFalse(self.at.exception, self.at.exception)
 
     # ── Mateo: dejo de entrenar ───────────────────────────────────────
     def test_mateo_single_load_line_without_projection(self) -> None:

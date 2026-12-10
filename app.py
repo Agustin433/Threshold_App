@@ -59,6 +59,7 @@ from charts.dashboard_charts import (
     find_latest_valid_radar_row as shared_find_latest_valid_radar_row,
 )
 from charts.load_charts import (
+    SESSION_WITHOUT_RPE_LABEL,
     chart_acwr as shared_chart_acwr,
     chart_completion as shared_chart_completion,
     chart_estimated_strength as shared_chart_estimated_strength,
@@ -277,7 +278,9 @@ from modules.report_generator import (
     tolerance_caption,
     build_individual_report_payload,
     professional_athlete_history,
+    MONOTONY_OPEN_WEEK_TEXT,
     athlete_load_readout,
+    sessions_without_rpe,
     week_monotony_strain,
     professional_acwr_reading,
     professional_summary_readings,
@@ -2028,8 +2031,14 @@ def chart_monotony_strain(w_df: pd.DataFrame) -> go.Figure:
     if not required_cols.issubset(w_df.columns):
         w_df = pd.DataFrame(columns=["Semana", "Monotonia", "Strain", "Alerta"])
 
+    # Solo semanas cerradas (Foster 1998: media/DE de los 7 dias): la semana en
+    # curso no tiene monotonia ni strain.
+    if not w_df.empty:
+        week_end = pd.to_datetime(w_df["Semana"], errors="coerce").dt.normalize()
+        w_df = w_df[week_end < pd.Timestamp(app_today()).normalize()]
+
     fig = make_subplots(rows=2, cols=1, shared_xaxes=True,
-                        subplot_titles=["Monotonía (umbral > 2.0)", "Strain Semanal"],
+                        subplot_titles=["Monotonía (semanas cerradas)", "Strain semanal"],
                         vertical_spacing=0.12)
 
     colors_m = [C["red"] if v else C["green"] for v in w_df["Alerta"]]
@@ -2039,7 +2048,7 @@ def chart_monotony_strain(w_df: pd.DataFrame) -> go.Figure:
                          hovertemplate="%{x|Sem %d/%m}<br>Monotonía: %{y:.2f}<extra></extra>"),
                   row=1, col=1)
     fig.add_hline(y=MONOTONY_HIGH, line_dash="dash", line_color=C["yellow"],
-                  annotation_text="Límite Foster (2.0)", row=1, col=1,
+                  annotation_text="referencia Foster 1998 (2.0)", row=1, col=1,
                   annotation_font_color=C["yellow"])
 
     fig.add_trace(go.Bar(x=w_df["Semana"], y=w_df["Strain"],
@@ -2048,7 +2057,7 @@ def chart_monotony_strain(w_df: pd.DataFrame) -> go.Figure:
                   row=2, col=1)
 
     fig.update_layout(**_DARK, height=400,
-                      title=dict(text="<b>Monotonía & Strain — Foster 2001</b>",
+                      title=dict(text="<b>Monotonía & Strain — Foster 1998</b>",
                                  font=dict(color=C["navy"], size=13)),
                       showlegend=False)
     fig.update_annotations(font=dict(color=C["gray"], size=11))
@@ -3513,11 +3522,11 @@ def _overview_current_week_slice(df: pd.DataFrame | None, today: pd.Timestamp | 
 
 
 # PR S: con cobertura de sRPE < 70% ACWR, monotonia y strain describen el
-# registro, no la carga (Foster 2001; Bourdon et al. 2017): no se muestran.
+# registro, no la carga (Foster 1998; Foster et al. 2001; Bourdon et al. 2017): no se muestran.
 RPE_COVERAGE_HELP = (
     "ACWR se muestra con RPE en al menos el 70% de las sesiones de 28 días; monotonía y strain, "
     "con al menos el 70% de las sesiones de la semana y 4 sesiones. Debajo, el registro describe "
-    "los huecos y no la carga (Foster 2001; Bourdon et al. 2017)."
+    "los huecos y no la carga (Foster 1998; Foster et al. 2001; Bourdon et al. 2017)."
 )
 
 
@@ -3541,15 +3550,70 @@ def _readout_metric(text: object) -> str:
     return value
 
 
-def _acwr_reading_for(athlete: object, reference_date: object | None = None) -> dict[str, object]:
+def _acwr_reading_for(
+    athlete: object, reference_date: object | None = None, *, present: bool = True
+) -> dict[str, object]:
     """El ACWR de toda la app: el gate unico de `professional_acwr_reading` (el mismo del PDF profe).
 
     Valor del ultimo dia entrenado hasta `reference_date` (hoy por defecto),
     valido solo si la cobertura de sRPE de los 28 dias que terminan ese dia lo
-    habilita; si no, el motivo con el pedido de registro.
+    habilita; si no, el motivo a esa fecha. `present=False` (semana cerrada):
+    sin proyecciones.
     """
     return professional_acwr_reading(
-        _current_report_state_snapshot(), str(athlete), reference_date=reference_date
+        _current_report_state_snapshot(), str(athlete), reference_date=reference_date, present=present
+    )
+
+
+HOY_LOAD_SPAN_COLUMN = "ACWR EWMA (contexto)"
+HOY_LOAD_READING_COLUMN = "Lectura de carga (PDF)"
+
+
+def _is_number_text(value: object) -> bool:
+    try:
+        float(str(value).strip())
+    except ValueError:
+        return False
+    return True
+
+
+def _render_hoy_load_table(rows: list[dict[str, object]], columns: list[str]) -> None:
+    """Bloque 1 de Hoy como tabla HTML que corta en lineas (sin scroll a 1366 px).
+
+    Una fila bloqueada lleva un solo mensaje (`_span`) desde ACWR hasta la
+    ultima columna en vez de repetirlo en ACWR, monotonia y strain.
+    """
+    span_from = columns.index(HOY_LOAD_SPAN_COLUMN)
+    head = "".join(f"<th>{html.escape(column)}</th>" for column in columns)
+    body = []
+    for row in rows:
+        cells = []
+        for index, column in enumerate(columns[:span_from]):
+            value = str(row.get(column, ""))
+            css = ""
+            if column == "Delta sRPE":
+                css = " class='pos'" if value.startswith("+") else " class='neg'" if value.startswith("-") else ""
+            cells.append(f"<td{css}>{html.escape(value)}</td>")
+        if row.get("_span"):
+            cells.append(
+                f"<td class='span' colspan='{len(columns) - span_from}'>{html.escape(str(row['_span']))}</td>"
+            )
+        else:
+            cells.extend(f"<td>{html.escape(str(row.get(column, '')))}</td>" for column in columns[span_from:])
+        body.append(f"<tr>{''.join(cells)}</tr>")
+    st.markdown(
+        f"""
+<style>
+table.hoy-load {{width:100%;border-collapse:collapse;font-size:0.86rem;table-layout:auto;}}
+table.hoy-load th {{text-align:left;color:#5A595B;font-weight:600;border-bottom:1px solid rgba(13,60,94,0.15);padding:0.35rem 0.45rem;}}
+table.hoy-load td {{padding:0.35rem 0.45rem;border-bottom:1px solid rgba(13,60,94,0.07);vertical-align:top;overflow-wrap:anywhere;}}
+table.hoy-load td.span {{color:#41515E;background:rgba(112,140,159,0.08);}}
+table.hoy-load td.pos {{color:#2F6C47;font-weight:700;}}
+table.hoy-load td.neg {{color:#8A2F2F;font-weight:700;}}
+</style>
+<table class="hoy-load" data-table="hoy-carga-semanal"><thead><tr>{head}</tr></thead><tbody>{''.join(body)}</tbody></table>
+""",
+        unsafe_allow_html=True,
     )
 
 
@@ -5991,40 +6055,46 @@ def render_decision_panel(decision_eval_source: str):
         )
         risk_df = risk_df.sort_values(["weekly_sRPE", "strain"], ascending=[False, False])
         report_state = _current_report_state_snapshot()
-        week_cells = [
-            week_monotony_strain(report_state, str(row["Athlete"]), selected_week, row.get("sessions_count"))
-            for _, row in risk_df.iterrows()
+        columns = [
+            "Atleta", "sRPE semana (reportado)", "Delta sRPE", "Sesiones sin sRPE",
+            HOY_LOAD_SPAN_COLUMN, "Monotonía", "Strain",
         ]
-        risk_display = pd.DataFrame(
-            {
-                "Atleta": risk_df["Athlete"].map(
-                    lambda name: f"{name}  🔶 RTP" if name in rtp_athletes else name
-                ),
-                "sRPE semana (reportado)": risk_df["weekly_sRPE"].round(0).astype(int),
-                "Sesiones sin sRPE": risk_df.apply(_missing_sessions_text, axis=1),
-                "ACWR EWMA (contexto)": risk_df["Athlete"].map(
-                    lambda name: _acwr_reading_for(name, reference_date)["display"]
-                ),
-                # Mismo texto y redondeo que el anexo del PDF (una sola funcion).
-                "Monotonia": [cells[0] for cells in week_cells],
-                "Strain": [cells[1] for cells in week_cells],
-                "Delta sRPE": risk_df["delta_sRPE_text"],
-            }
-        )
         if selected_week_is_current:
-            # La misma linea de carga que el ejecutivo del PDF profe.
-            readouts = {name: _load_readout_for(name) for name in risk_df["Athlete"]}
-            risk_display["Lectura de carga (PDF)"] = risk_df["Athlete"].map(
-                lambda name: readouts[name]["load_line"] or "—"
-            ).values
-        risk_styler = risk_display.style.apply(_style_signed, subset=["Delta sRPE"])
-        st.dataframe(risk_styler, width='stretch', hide_index=True)
-        if selected_week_is_current:
-            analysed = sorted({str(r["week_label"]) for r in readouts.values() if r.get("week_label")})
-            st.caption(
-                "Lectura de carga (PDF): la misma línea del ejecutivo del PDF profe, sobre la semana analizada "
-                f"({', '.join(analysed) or '—'}); monotonía y strain de las columnas son de la semana seleccionada."
+            columns.append(HOY_LOAD_READING_COLUMN)
+        hoy_rows: list[dict[str, object]] = []
+        for _, row in risk_df.iterrows():
+            name = str(row["Athlete"])
+            # Monotonia/strain: mismo texto y redondeo que el anexo; la semana
+            # en curso no tiene (Foster 1998: media/DE de 7 dias).
+            monotony_text, strain_text = week_monotony_strain(
+                report_state, name, selected_week, row.get("sessions_count")
             )
+            # Semana cerrada: el ACWR a esa fecha, sin proyecciones.
+            acwr = _acwr_reading_for(name, reference_date, present=selected_week_is_current)
+            item: dict[str, object] = {
+                "Atleta": f"{name}  🔶 RTP" if name in rtp_athletes else name,
+                "sRPE semana (reportado)": f"{row['weekly_sRPE']:.0f}",
+                "Delta sRPE": row["delta_sRPE_text"],
+                "Sesiones sin sRPE": _missing_sessions_text(row),
+                HOY_LOAD_SPAN_COLUMN: acwr["display"],
+                "Monotonía": monotony_text,
+                "Strain": strain_text,
+                "_span": None,
+            }
+            if selected_week_is_current:
+                # La misma linea de carga que el ejecutivo del PDF profe.
+                readout = _load_readout_for(name)
+                item[HOY_LOAD_READING_COLUMN] = readout["load_line"] or "—"
+                if acwr["gated"] or readout["block"].code:
+                    # Bloqueado: el motivo una sola vez (la linea "Carga:" del PDF).
+                    item["_span"] = readout["load_line"] or acwr["display"]
+            elif acwr["gated"] and not _is_number_text(monotony_text) and not _is_number_text(strain_text):
+                message = str(acwr["text"])
+                if monotony_text not in (message, MONOTONY_OPEN_WEEK_TEXT) and not message.endswith(monotony_text):
+                    message += f" · Monotonía y strain: {monotony_text}"
+                item["_span"] = message
+            hoy_rows.append(item)
+        _render_hoy_load_table(hoy_rows, columns)
         st.caption(ACWR_CONTEXT_HELP)
         if (~risk_df["comparable"]).any():
             st.caption(
@@ -6705,7 +6775,7 @@ def _render_athlete_load_tab(athlete_sel: str) -> None:
                       help=str(acwr_reading["text"]) if acwr_reading["gated"] else ACWR_CONTEXT_HELP)
             week_help = f"Semana analizada {readout['week_label']} (la del PDF profe)."
             c4.metric("Monotonía (sem)", _readout_metric(readout["monotony_text"]),
-                      help=f"{week_help} {readout['monotony_text']}. Foster 2001: límite 2.0.")
+                      help=f"{week_help} {readout['monotony_text']}. Referencia Foster 1998: 2.0.")
             c5.metric("Strain (sem)", _readout_metric(readout["strain_text"]),
                       help=f"{week_help} {readout['strain_text']}.")
 
@@ -6717,8 +6787,6 @@ def _render_athlete_load_tab(athlete_sel: str) -> None:
             )
             if readout["register_text"]:
                 _alert(f"{readout['register_text']}.", "y")
-            if readout["load_line"]:
-                _alert(f"<b>Carga:</b> {readout['load_line']}", "y" if readout["evaluable"] is False else "b")
             # Sin semaforo de ACWR: es contexto, no predice lesion (Impellizzeri 2020).
 
             # Alerta monotonía (la de la semana analizada, la misma del PDF)
@@ -6727,23 +6795,39 @@ def _render_athlete_load_tab(athlete_sel: str) -> None:
             except ValueError:
                 monotony_value = None
             if monotony_value is not None and monotony_value > 2.0:
-                _alert(f"Monotonia = {monotony_value:.2f} — por encima del umbral Foster (2.0). "
+                _alert(f"Monotonía = {monotony_value:.2f}, por encima de la referencia Foster 1998 (2.0). "
                        f"Aumentar variabilidad de carga en el microciclo.", "y")
 
-            load_note = generate_module_insights(dict(st.session_state), athlete_sel).get("load")
-            if load_note:
-                render_report_note(
-                    load_note["title"],
-                    load_note["summary"],
-                    load_note.get("focuses"),
-                    kicker="Lectura de carga",
-                )
+            # La tarjeta dice lo mismo que la linea "Carga:" del PDF profe: el
+            # motivo del bloqueo (a la fecha del gate) o ACWR y monotonia.
+            render_report_note(
+                "Carga",
+                readout["load_line"] or "Sin datos de carga para leer.",
+                kicker="Lectura de carga",
+            )
 
             st.markdown("---")
 
             # Gráfico ACWR
             render_subsection_header("Tendencia de carga", "ACWR EWMA diario con contexto de sRPE", kicker="Análisis")
-            st.plotly_chart(chart_acwr(acwr_df, athlete_sel), width='content', key="acwr_main")
+            # Las sesiones sin RPE de las ultimas 8 semanas (la ventana de la pag. 2),
+            # tambien las previas al primer sRPE, que el modelo diario no ve.
+            chart_start = pd.Timestamp(load_today).normalize() - pd.Timedelta(weeks=8)
+            acwr_start = pd.to_datetime(acwr_df["Date"], errors="coerce").min() if not acwr_df.empty else pd.NaT
+            if pd.notna(acwr_start):
+                chart_start = min(chart_start, pd.Timestamp(acwr_start).normalize())
+            missing_rpe = sessions_without_rpe(
+                _current_report_state_snapshot(include_history_extras=True),
+                str(athlete_sel),
+                start=chart_start,
+                end=load_today,
+            )
+            st.plotly_chart(chart_acwr(acwr_df, athlete_sel, missing_rpe), width='content', key="acwr_main")
+            if len(missing_rpe):
+                st.caption(
+                    f"{SESSION_WITHOUT_RPE_LABEL} (×): {len(missing_rpe)} sesión(es) completadas en TeamBuildr sin RPE "
+                    "en el período; no son días de descanso."
+                )
 
             c_mono, c_well = st.columns(2)
             with c_mono:

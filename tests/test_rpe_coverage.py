@@ -263,12 +263,15 @@ class AcwrGateTest(unittest.TestCase):
                 self.assertEqual(pd.notna(last["ACWR_EWMA"]), shown)
                 if not shown:
                     self.assertEqual(last["ACWR_Estado"], ACWR_STATUS_INCOMPLETE)
-                    self.assertEqual(acwr_unavailable_reason(last), "Registrá tu RPE en cada sesión")
+                    # PR X: el motivo a la fecha del gate, no el pedido de registro de hoy.
+                    self.assertEqual(
+                        acwr_unavailable_reason(last), "RPE en 50% de las sesiones al 20/11 (10/20), mínimo 70%"
+                    )
 
-    def test_zero_percent_gets_the_register_message(self):
+    def test_zero_percent_gets_the_coverage_reason(self):
         last = latest_training_day_row(_acwr("Cero Registro")).iloc[0]
         self.assertTrue(pd.isna(last["ACWR_EWMA"]))
-        self.assertEqual(acwr_unavailable_reason(last), "Registrá tu RPE en cada sesión")
+        self.assertEqual(acwr_unavailable_reason(last), "RPE en 0% de las sesiones al 20/11 (0/20), mínimo 70%")
 
     def test_chronic_in_formation_legend(self):
         frame = _acwr("Recien Formada")
@@ -371,8 +374,9 @@ class SameCoverageEverywhereTest(unittest.TestCase):
         with frozen_app_now(TODAY + pd.Timedelta(hours=12)):
             low = dict(rg._build_professional_load_tolerance_payload(self.state, "Cincuenta Media", {})["rows"])
             high = dict(rg._build_professional_load_tolerance_payload(self.state, "Cien Total", {})["rows"])
-        n, date = _oracle(SESSIONS, ATHLETES["Cincuenta Media"], TODAY)
-        self.assertIn(f"Registrá tu RPE en cada sesión: con {n} seguidas ves tu carga (~{date:%d/%m})", low["ACWR EWMA"])
+        # PR X: la fila dice el motivo del gate a su fecha (20/11); el pedido de
+        # registro con la proyeccion va en su propia linea, no en el ACWR.
+        self.assertEqual(low["ACWR EWMA"], "No calculable (RPE en 50% de las sesiones al 20/11 (10/20), mínimo 70%)")
         self.assertEqual(low["RPE registrado (28 d)"].split(" de ")[0], "50%")
         # Ultima sesion el viernes 20/11, PDF del domingo 22/11: el valor lleva su fecha.
         self.assertRegex(high["ACWR EWMA"], r"^ACWR al 20/11: \d\.\d\d$")

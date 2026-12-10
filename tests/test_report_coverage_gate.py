@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+from modules.load_monitoring import BLOCK_LOW_COVERAGE
 import re
 import unittest
 from unittest.mock import patch
@@ -70,31 +71,34 @@ class CoverageRedTest(unittest.TestCase):
     def test_red_coverage_replaces_stability_and_tolerance_phrases(self):
         state = _state(TRAINED)
         with patch.object(
-            report_generator, "_load_evaluability", return_value=(False, "sRPE en 40% de las sesiones")
+            report_generator, "_load_evaluability", return_value=report_generator.LoadEvaluation(False, "sRPE en 40% de las sesiones", BLOCK_LOW_COVERAGE)
         ):
             _, payload = _load_payload(state)
 
         self.assertFalse(payload["load_evaluable"])
+        # PR X: con motivo "RPE < 70%" la lectura agrega por que no usar los indices.
         self.assertEqual(
-            payload["risk_line"], "No evaluable: cobertura insuficiente (sRPE en 40% de las sesiones)."
+            payload["risk_line"],
+            f"No evaluable: cobertura insuficiente (sRPE en 40% de las sesiones). {report_generator.LOW_COVERAGE_WARNING}",
         )
         for phrase in INTERPRETIVE_PHRASES:
             self.assertNotIn(phrase, payload["risk_line"].lower())
 
     def test_missing_data_warnings_win_over_coverage_text(self):
-        # Con sesiones sin sRPE el ACWR ya avisa "no calculable": se mantiene.
-        _, payload = _load_payload(_state(TRAINED[::4]))
+        # PR X: el motivo del gate a su fecha (RPE < 70% al ultimo dia entrenado).
+        with patch.object(report_generator, "_professional_report_today", return_value=TODAY):
+            _, payload = _load_payload(_state(TRAINED[::4]))
         self.assertFalse(payload["load_evaluable"])
-        self.assertIn("no calculable", payload["risk_line"].lower())
+        self.assertIn("cobertura insuficiente (rpe en", payload["risk_line"].lower())
         for phrase in INTERPRETIVE_PHRASES:
             self.assertNotIn(phrase, payload["risk_line"].lower())
 
     def test_real_low_coverage_is_detected(self):
         with patch.object(report_generator, "_professional_report_today", return_value=TODAY):
-            evaluable, detail = report_generator._load_evaluability(_state(TRAINED[::4]), "Ana Lopez")
+            evaluable, detail, _ = report_generator._load_evaluability(_state(TRAINED[::4]), "Ana Lopez")
         self.assertFalse(evaluable)
-        # PR W: lo decide el RPE de 28 dias (rpe_coverage), sin semaforo.
-        self.assertRegex(detail, r"^RPE en \d+% de las sesiones de 28 días \(\d+/\d+\), mínimo 70%$")
+        # PR X: el motivo del gate a su fecha (ultimo dia entrenado), no el % de hoy.
+        self.assertRegex(detail, r"^RPE en \d+% de las sesiones al \d\d/\d\d \(\d+/\d+\), mínimo 70%$")
 
     def test_wellness_compatibility_does_not_claim_tolerance(self):
         wellness = {
@@ -106,15 +110,16 @@ class CoverageRedTest(unittest.TestCase):
         internal = {"state": "available", "weekly_change_pct": 2.0}
         args = (_state(TRAINED), "Ana Lopez", {"state": "available"}, internal, wellness)
 
-        with patch.object(report_generator, "_load_evaluability", return_value=(True, "")):
+        with patch.object(report_generator, "_load_evaluability", return_value=report_generator.LoadEvaluation(True, "", "")):
             ok = report_generator._build_professional_wellness_availability_payload(*args)
         self.assertIn("compatible con tolerancia", ok["compatibility"])
 
         with patch.object(
-            report_generator, "_load_evaluability", return_value=(False, "sRPE en 40% de las sesiones")
+            report_generator, "_load_evaluability", return_value=report_generator.LoadEvaluation(False, "sRPE en 40% de las sesiones", BLOCK_LOW_COVERAGE)
         ):
             red = report_generator._build_professional_wellness_availability_payload(*args)
-        self.assertTrue(red["compatibility"].startswith(report_generator.LOAD_NOT_EVALUABLE_TEXT))
+        # PR X: disponibilidad no repite la lectura de carga; remite a su seccion.
+        self.assertEqual(red["compatibility"], report_generator.LOAD_CROSS_UNAVAILABLE_TEXT)
         self.assertNotIn("estable", red["compatibility"].lower())
         self.assertNotIn("tolerancia", red["compatibility"].lower())
 

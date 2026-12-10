@@ -135,7 +135,6 @@ MONOTONY_MAX_MISSING_FRAC = 0.34
 
 from modules.rpe_coverage import (  # noqa: E402 - la definicion de cobertura vive alli
     COVERAGE_MIN,
-    REGISTER_RPE_BASE,
     RpeCoverage,
     acwr_display_text,
     acwr_frame_week_coverage,
@@ -377,34 +376,75 @@ def latest_training_day_row(acwr_df: pd.DataFrame | None) -> pd.DataFrame:
     return acwr_df[pd.to_numeric(acwr_df["sRPE_diario"], errors="coerce") > 0].tail(1)
 
 
-def acwr_unavailable_reason(row: pd.Series | None) -> str:
-    """Motivo legible de un ACWR no emitido; "" si el ACWR es valido."""
+# Motivo del bloqueo (PR X): el que decidio el gate, con los datos de la
+# fecha del gate (el ultimo dia entrenado), nunca con la cobertura de hoy.
+# Antes el texto mezclaba el % de RPE de 28 dias a hoy (100%) con un bloqueo
+# por historial corto, o por una cobertura de 33% calculada semanas atras.
+BLOCK_SHORT_HISTORY = "short_history"
+BLOCK_LOW_COVERAGE = "low_coverage"
+BLOCK_ACUTE_MISSING = "acute_missing"
+BLOCK_NO_CHRONIC = "no_chronic"
+BLOCK_INACTIVE = "inactive"
+_STATUS_BLOCK = {
+    ACWR_STATUS_INCOMPLETE: BLOCK_LOW_COVERAGE,
+    ACWR_STATUS_ACUTE_INCOMPLETE: BLOCK_ACUTE_MISSING,
+    ACWR_STATUS_SHORT_HISTORY: BLOCK_SHORT_HISTORY,
+    ACWR_STATUS_NO_CHRONIC: BLOCK_NO_CHRONIC,
+}
+
+
+def _row_number(row: pd.Series, column: str) -> float | None:
+    value = pd.to_numeric(pd.Series([row.get(column)]), errors="coerce").iloc[0]
+    return None if pd.isna(value) else float(value)
+
+
+def acwr_block_code(row: pd.Series | None) -> str:
+    """Codigo del bloqueo de una fila de `calc_acwr` ("" si el ACWR es valido)."""
     if row is None:
         return ""
     status = str(row.get("ACWR_Estado") or "").strip()
     if not status or status == ACWR_STATUS_OK:
         return ""
-    if status == ACWR_STATUS_INCOMPLETE:
-        # Con registro de sesiones el motivo es el pedido; cada superficie le
-        # agrega la proyeccion hacia adelante (rpe_coverage.sessions_to_target).
-        if pd.notna(pd.to_numeric(pd.Series([row.get("Cobertura_RPE_28d")]), errors="coerce").iloc[0]):
-            return REGISTER_RPE_BASE
-        missing = pd.to_numeric(pd.Series([row.get("Faltantes_28d")]), errors="coerce").iloc[0]
-        sessions = pd.to_numeric(pd.Series([row.get("Sesiones_28d")]), errors="coerce").iloc[0]
-        if pd.notna(missing) and pd.notna(sessions):
+    return _STATUS_BLOCK.get(status, BLOCK_NO_CHRONIC)
+
+
+def acwr_unavailable_reason(row: pd.Series | None, *, present: bool = True) -> str:
+    """Motivo legible de un ACWR no emitido; "" si el ACWR es valido.
+
+    Calculado con los datos de la fila (la fecha del gate):
+    - historial < 28 d: "Historial de RPE corto (25 de 28 días): ACWR desde
+      ~dd/mm si seguís registrando" (la proyeccion, solo si `present`);
+    - cobertura < 70%: "RPE en 33% de las sesiones al 19/11 (3/9), mínimo 70%";
+    - faltantes en 7 dias: "falta RPE en la última semana".
+    """
+    code = acwr_block_code(row)
+    if not code:
+        return ""
+    date = pd.to_datetime(row.get("Date"), errors="coerce")
+    if code == BLOCK_LOW_COVERAGE:
+        total = _row_number(row, "Sesiones_completadas_28d")
+        logged = _row_number(row, "Sesiones_con_RPE_28d")
+        if total and logged is not None and pd.notna(date):
+            return (
+                f"RPE en {100 * logged / total:.0f}% de las sesiones al {date:%d/%m} "
+                f"({int(logged)}/{int(total)}), mínimo {COVERAGE_MIN * 100:.0f}%"
+            )
+        missing = _row_number(row, "Faltantes_28d")
+        sessions = _row_number(row, "Sesiones_28d")
+        if missing is not None and sessions is not None:
             return f"{int(missing)} de {int(sessions)} sesiones sin sRPE en 28 días"
         return "sesiones entrenadas sin sRPE"
-    if status == ACWR_STATUS_ACUTE_INCOMPLETE:
-        missing = pd.to_numeric(pd.Series([row.get("Faltantes_7d")]), errors="coerce").iloc[0]
-        sessions = pd.to_numeric(pd.Series([row.get("Sesiones_7d")]), errors="coerce").iloc[0]
-        if pd.notna(missing) and pd.notna(sessions):
-            return f"falta RPE en la última semana ({int(missing)} de {int(sessions)} sesiones sin registrar)"
+    if code == BLOCK_ACUTE_MISSING:
         return ACUTE_INCOMPLETE_TEXT
-    if status == ACWR_STATUS_SHORT_HISTORY:
-        days = pd.to_numeric(pd.Series([row.get("Dias_historial")]), errors="coerce").iloc[0]
-        if pd.notna(days):
-            return f"historial de {int(days)} de {ACWR_MIN_HISTORY_DAYS} días"
-        return "historial insuficiente"
+    if code == BLOCK_SHORT_HISTORY:
+        days = _row_number(row, "Dias_historial")
+        if days is None:
+            return "Historial de RPE corto"
+        text = f"Historial de RPE corto ({int(days)} de {ACWR_MIN_HISTORY_DAYS} días)"
+        if present and pd.notna(date):
+            ready = pd.Timestamp(date).normalize() + pd.Timedelta(days=ACWR_MIN_HISTORY_DAYS - int(days))
+            text += f": ACWR desde ~{ready:%d/%m} si seguís registrando"
+        return text
     return "sin carga crónica"
 
 
@@ -428,6 +468,11 @@ class AcwrReading:
     reason: str
     coverage: RpeCoverage | None
     reference_date: pd.Timestamp
+    # Codigo del bloqueo del gate (BLOCK_*); "" si el ACWR vale.
+    code: str = ""
+    # Lectura del presente (semana en curso): solo entonces hay proyecciones
+    # ("estable desde ~", "ACWR desde ~"). Una semana cerrada no proyecta.
+    present: bool = True
 
     @property
     def inactive_text(self) -> str:
@@ -438,7 +483,8 @@ class AcwrReading:
     def forming(self) -> bool:
         """Cronica en formacion; no aplica a un atleta que dejo de entrenar (la cronica decae)."""
         return bool(
-            self.value is not None
+            self.present
+            and self.value is not None
             and self.coverage is not None
             and self.coverage.forming
             and not self.inactive_text
@@ -447,6 +493,11 @@ class AcwrReading:
     @property
     def formation_text(self) -> str:
         return self.coverage.formation_text if self.forming else ""
+
+    @property
+    def block_code(self) -> str:
+        """El motivo de la lectura de carga: inactivo (14+ dias) manda; si no, el del gate."""
+        return BLOCK_INACTIVE if self.inactive_text else self.code
 
     @property
     def display_text(self) -> str:
@@ -481,11 +532,9 @@ def _training_rows_until(acwr_df: pd.DataFrame | None, reference_date: object) -
     return frame[pd.to_numeric(frame["sRPE_diario"], errors="coerce") > 0]
 
 
-def _row_acwr(row: pd.Series, register_text: str) -> tuple[float | None, str]:
+def _row_acwr(row: pd.Series, present: bool = True) -> tuple[float | None, str]:
     """(valor, motivo) de una fila de `calc_acwr`; valor None si el gate la bloquea."""
-    reason = acwr_unavailable_reason(row)
-    if reason == REGISTER_RPE_BASE and str(register_text or "").strip():
-        reason = str(register_text).strip()
+    reason = acwr_unavailable_reason(row, present=present)
     value = pd.to_numeric(pd.Series([row.get("ACWR_EWMA")]), errors="coerce").iloc[0]
     if reason or pd.isna(value):
         return None, reason
@@ -496,23 +545,25 @@ def acwr_reading(
     acwr_df: pd.DataFrame | None,
     reference_date: object,
     *,
-    register_text: str = "",
+    present: bool = True,
 ) -> AcwrReading:
     """El gate unico del ACWR, sobre el frame de `calc_acwr` de un atleta.
 
-    `register_text`: el pedido de registro con la proyeccion (PR S,
-    `RpeCoverage.register_text` a hoy); reemplaza al motivo generico cuando
-    el bloqueo es por cobertura. Es el "que hacer", no decide la validez.
+    El motivo es el del gate, a la fecha del gate (`acwr_unavailable_reason`).
+    El pedido de registro de hoy ("Registrá tu RPE: con N...") NO reemplaza
+    al motivo: es el "que hacer" y va en su propia linea. `present=False`
+    (una semana cerrada): sin proyecciones.
     """
     reference = pd.Timestamp(reference_date).normalize()
     rows = _training_rows_until(acwr_df, reference)
     if rows.empty:
-        return AcwrReading(None, None, False, "", None, reference)
+        return AcwrReading(None, None, False, "", None, reference, present=present)
     row = rows.iloc[-1]
-    value, reason = _row_acwr(row, register_text)
     date = pd.Timestamp(row["Date"]) if pd.notna(row["Date"]) else None
+    stopped = bool(inactive_text(date, reference))
+    value, reason = _row_acwr(row, present=present and not stopped)
     coverage = coverage_from_acwr_frame(acwr_df, date) if date is not None else None
-    return AcwrReading(value, date, bool(reason), reason, coverage, reference)
+    return AcwrReading(value, date, bool(reason), reason, coverage, reference, acwr_block_code(row), present)
 
 
 def weekly_acwr_gate(acwr_df: pd.DataFrame | None, reference_date: object | None = None) -> pd.DataFrame:
@@ -531,7 +582,7 @@ def weekly_acwr_gate(acwr_df: pd.DataFrame | None, reference_date: object | None
     records = []
     for week, week_rows in rows.groupby("week_start"):
         last = week_rows.iloc[-1]
-        value, reason = _row_acwr(last, "")
+        value, reason = _row_acwr(last, present=False)
         records.append({"week_start": pd.Timestamp(week), "date": pd.Timestamp(last["Date"]),
                         "value": value, "gated": bool(reason) or value is None, "reason": reason})
     return pd.DataFrame(records, columns=columns)

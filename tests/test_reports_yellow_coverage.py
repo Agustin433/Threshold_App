@@ -155,7 +155,7 @@ class YellowCoverageReportsTest(unittest.TestCase):
         cls.state = yellow_coverage_state()
         cls.texts: dict[str, str] = {}
         with frozen_app_now(NOW):
-            evaluable, detail = report_generator._load_evaluability(cls.state, ATHLETE)
+            evaluable, detail, _ = report_generator._load_evaluability(cls.state, ATHLETE)
             cls.precondition = (evaluable, detail)
             cls.internal = report_generator._build_professional_internal_load_context(cls.state, ATHLETE)
             for audience in ("profe", "atleta", "cliente"):
@@ -165,8 +165,8 @@ class YellowCoverageReportsTest(unittest.TestCase):
     def test_fixture_is_yellow_with_one_session_reported(self):
         evaluable, detail = self.precondition
         self.assertFalse(evaluable)
-        # PR W: lo decide el RPE de 28 dias (rpe_coverage), no un semaforo.
-        self.assertRegex(detail, r"^RPE en \d+% de las sesiones de 28 días \(\d+/\d+\), mínimo 70%$")
+        # PR X: el motivo del gate a su fecha (ultimo dia entrenado), no el % de hoy.
+        self.assertRegex(detail, r"^RPE en \d+% de las sesiones al \d\d/\d\d \(\d+/\d+\), mínimo 70%$")
         self.assertEqual(self.internal["analysis_week_label"], "19/10/2026 - 25/10/2026")
         self.assertEqual(self.internal["analysis_week_sessions_with_srpe"], 1)
         self.assertEqual(self.internal["analysis_week_sessions_done"], 4)
