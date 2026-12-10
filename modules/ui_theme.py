@@ -168,13 +168,12 @@ THEME_CSS = f"""
   color: var(--th-ink-3);
   margin-top: 0.35rem;
 }}
-.module-title-2::first-letter {{ text-transform: uppercase; }}
 .module-header--hero .module-title,
 .module-header--hero .module-title-2 {{
   font-family: var(--th-display);
   font-weight: 400;
-  font-size: clamp(2.25rem, 5vw, 4rem);
-  line-height: 1;
+  font-size: clamp(2rem, 4.4vw, 3.5rem);
+  line-height: 1.02;
   margin-top: 0;
 }}
 
@@ -351,6 +350,63 @@ table.hoy-load td:not(:first-child) {{ font-family: var(--th-mono); font-size: 0
 table.hoy-load td.span {{ font-family: var(--th-sans); color: var(--th-ink-2); background: var(--th-sunken); }}
 table.hoy-load td.pos {{ color: var(--th-ok); font-weight: 600; }}
 table.hoy-load td.neg {{ color: var(--th-danger); font-weight: 600; }}
+
+/* ── Atleta: bloque navy con "Tus numeros hoy" + riel de pestanas ─── */
+.th-navy-block {{
+  background: var(--th-navy-900);
+  color: #ffffff;
+  border-radius: var(--th-r-lg) var(--th-r-lg) 0 0;
+  padding: 32px;
+}}
+.th-num-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 24px; }}
+.th-num {{ display: flex; flex-direction: column; gap: 6px; }}
+.th-num-label {{ font-family: var(--th-mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--th-navy-100); }}
+.th-num-value {{ font-family: var(--th-display); font-size: 48px; line-height: 1; color: #ffffff; }}
+.th-num-unit {{ font-family: var(--th-mono); font-size: 18px; }}
+.th-num-note {{ font-size: 13px; color: var(--th-navy-100); }}
+.th-num-empty {{ font-size: 15px; color: var(--th-navy-100); }}
+@media (max-width: 640px) {{
+  .th-navy-block {{ padding: 20px; }}
+  .th-num-value {{ font-size: 36px; }}
+}}
+
+/* Pestanas de Atleta pegadas al bloque navy, como riel numerado 01-05.
+   El numero sale de un contador CSS (el rotulo de la pestana no cambia). */
+.st-key-atleta_tab {{ margin-top: -1rem; }}
+.st-key-atleta_tab [role="tablist"] {{
+  background: var(--th-navy-900);
+  border-top: 1px solid var(--th-navy-700);
+  border-radius: 0 0 var(--th-r-lg) var(--th-r-lg);
+  counter-reset: th-tab;
+  overflow-x: auto;
+  gap: 0;
+  margin-bottom: 1.5rem;
+}}
+.st-key-atleta_tab [role="tab"] {{
+  flex: 1 0 auto;
+  justify-content: center;
+  min-height: 48px;
+  padding: 0 16px;
+  margin: 0;
+  color: var(--th-navy-100);
+  background: transparent;
+  border-bottom: 2px solid transparent;
+}}
+.st-key-atleta_tab [role="tab"]::before {{
+  counter-increment: th-tab;
+  content: counter(th-tab, decimal-leading-zero);
+  font-family: var(--th-mono);
+  font-size: 11px;
+  margin-right: 6px;
+}}
+.st-key-atleta_tab [role="tab"] p {{ color: inherit; font-size: 14px; }}
+.st-key-atleta_tab [role="tab"]:hover {{ color: #ffffff; }}
+.st-key-atleta_tab [role="tab"][aria-selected="true"] {{
+  background: var(--th-navy-800);
+  color: #ffffff;
+  border-bottom-color: #ffffff;
+}}
+.st-key-atleta_tab [role="tab"]:focus-visible {{ outline: 2px solid #ffffff; outline-offset: -4px; }}
 
 /* ── Widgets nativos: lo que config.toml no cubre ─────────────────── */
 /* Valor de st.metric en mono. Streamlit no expone una clase para el valor:

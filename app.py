@@ -1587,6 +1587,9 @@ def render_module_header(title: str, subtitle: str, kicker: str = "Modulo", *, t
     """
     hero = title_2 is not None
     second = title_2 if hero else subtitle
+    # Mayuscula inicial salvo siglas ("sRPE, ACWR..." queda igual).
+    if second and len(second) > 1 and second[0].islower() and not second[1].isupper():
+        second = second[0].upper() + second[1:]
     header_class = "module-header module-header--hero" if hero else "module-header"
     second_html = f'<div class="module-title-2">{second}</div>' if second else ""
     st.markdown(f"""
@@ -2128,6 +2131,25 @@ def build_individual_report_payload(state, athlete, audience="atleta"):
     )
 
 
+def _shared_athlete_today_tiles(state, athlete):
+    """"Tus numeros hoy": `today_tiles` con el mismo historial que usa el payload
+    del PDF de atleta (`_professional_jump_history`). Es la misma llamada que
+    hace `build_individual_report_payload`, sin armar el resto del reporte."""
+    from modules import athlete_report as ar
+    from modules.report_generator import _professional_jump_history
+
+    return ar.today_tiles(_professional_jump_history(state, athlete), "atleta")
+
+
+def athlete_today_tiles(state, athlete):
+    return cached_derived_call(
+        "athlete_today_tiles",
+        _shared_athlete_today_tiles,
+        _report_data_state(state),
+        athlete,
+    )
+
+
 compute_data_quality_report = cached_derived("compute_data_quality_report", compute_data_quality_report)
 build_alert_feed = cached_derived("build_alert_feed", build_alert_feed)
 
@@ -2425,10 +2447,10 @@ def _render_athlete_visual_blocks(payload: dict[str, object]) -> None:
             st.markdown(sentence)
     tiles = list(payload.get("tiles") or [])
     if tiles:
+        # Los valores estan en el bloque navy de arriba (mismos datos). Aca
+        # queda solo el rotulo y a donde mirar, sin repetir los numeros.
         st.markdown("#### 🔢 Tus números hoy")
-        for column, tile in zip(st.columns(len(tiles)), tiles):
-            column.metric(str(tile["label"]), str(tile["value"]), help=str(tile["note"]))
-            column.caption(str(tile["note"]))
+        st.caption("Arriba, en el bloque azul: " + ", ".join(str(tile["label"]) for tile in tiles) + ".")
     tolerance = payload.get("tolerance")
     tolerance_figure = chart_tolerance(tolerance)
     if tolerance_figure is not None:
@@ -2453,13 +2475,18 @@ def _athlete_report_payload(athlete: str, jump_df: pd.DataFrame | None) -> dict[
     return build_individual_report_payload(state, athlete, "atleta")
 
 
-def _athlete_payload_jump_df() -> pd.DataFrame | None:
-    """Mismas evaluaciones que usa Atleta > Resumen (fuente elegida ahi, plataforma por defecto)."""
+def _athlete_eval_source() -> str:
+    """Fuente elegida en Atleta > Resumen (plataforma por defecto)."""
     present = jump_available_sources(st.session_state.jump_df)
     selected = st.session_state.get("profile_eval_source")
     if selected not in present:
         selected = SOURCE_PLATFORM if SOURCE_PLATFORM in present else (present[0] if present else DEFAULT_SOURCE)
-    return filter_jump_by_source(st.session_state.jump_df, selected)
+    return selected
+
+
+def _athlete_payload_jump_df() -> pd.DataFrame | None:
+    """Mismas evaluaciones que usa Atleta > Resumen (fuente elegida ahi, plataforma por defecto)."""
+    return filter_jump_by_source(st.session_state.jump_df, _athlete_eval_source())
 
 
 def _render_estimated_strength(athlete: str, jump_df: pd.DataFrame | None) -> None:
@@ -6823,7 +6850,8 @@ def _render_athlete_summary_tab(ath_p: str) -> None:
         elif jdf is not None and ath_p in jdf["Athlete"].values:
             last_j = jdf[jdf["Athlete"] == ath_p].sort_values("Date").iloc[-1]
 
-        col_radar, col_info = st.columns([1.2, 0.8])
+        # Una sola columna: radar (o su tabla) y despues la lectura del atleta.
+        col_radar = col_info = st.container()
 
         with col_radar:
             if profile_eval_source != SOURCE_PLATFORM:
@@ -6833,7 +6861,7 @@ def _render_athlete_summary_tab(ath_p: str) -> None:
                     chart_composite_profile_radar(profile_view["profile_row"], ath_p),
                     width='content', key="radar_profile",
                 )
-            elif profile_view["status"] == PROFILE_VIEW_OK:
+            elif profile_view["status"] == PROFILE_VIEW_OK and profile_view["z_rows"]:
                 st.dataframe(
                     pd.DataFrame(profile_view["z_rows"])[["Variable", "Valor", "Comparación", "Referencia"]],
                     hide_index=True, width='content',
@@ -6893,11 +6921,13 @@ def _render_athlete_summary_tab(ath_p: str) -> None:
                 if rows_kpi:
                     st.dataframe(pd.DataFrame(rows_kpi), hide_index=True,
                                  width='content')
-                st.dataframe(
-                    build_jump_metric_table(last_j),
-                    hide_index=True,
-                    width='content',
-                )
+                jump_metric_table = build_jump_metric_table(last_j)
+                if jump_metric_table is not None and not jump_metric_table.empty:
+                    st.dataframe(
+                        jump_metric_table,
+                        hide_index=True,
+                        width='content',
+                    )
 
                 eur_based_profile = last_j.get("EUR_Profile") or last_j.get("NM_Profile")
                 if pd.notna(eur_based_profile):
@@ -6962,10 +6992,75 @@ def _render_athlete_journey_tab(ath_p: str) -> None:
     render_athlete_journey(journey, athlete_key=re.sub(r"[^A-Za-z0-9_]", "_", ath_p))
 
 
+def _athlete_days_since_evaluation(athlete: str) -> int | None:
+    """Conteo del titulo de Atleta: dias desde su ultima evaluacion (fuente de Resumen)."""
+    jdf = _athlete_payload_jump_df()
+    if not athlete or jdf is None or jdf.empty or not {"Athlete", "Date"}.issubset(jdf.columns):
+        return None
+    dates = pd.to_datetime(jdf.loc[jdf["Athlete"] == athlete, "Date"], errors="coerce").dropna()
+    if dates.empty:
+        return None
+    return int((app_today() - dates.max().normalize()).days)
+
+
+def _render_athlete_title(athlete: str) -> None:
+    source = _athlete_eval_source()
+    kicker = f"Atleta · evaluaciones: {SOURCE_LABELS.get(source, source)}"
+    if not athlete or athlete == "Sin atleta":
+        render_module_header("Atleta", "", kicker=kicker, title_2="Sin atletas cargados.")
+        return
+    days = _athlete_days_since_evaluation(athlete)
+    if days is None:
+        second = "Sin evaluaciones cargadas."
+    elif days == 0:
+        second = "Última evaluación hoy."
+    else:
+        second = f"Última evaluación hace {days} {'día' if days == 1 else 'días'}."
+    render_module_header(html.escape(athlete), "", kicker=kicker, title_2=second)
+
+
+def _render_athlete_numbers_block(athlete: str) -> None:
+    """Bloque navy con "Tus numeros hoy" (CMJ, DJ RSI, IMTP relativo); las pestanas van pegadas abajo."""
+    tiles: list[dict[str, str]] = []
+    if athlete and athlete != "Sin atleta":
+        try:
+            ensure_load_state(ensure_base_state=False)
+            state = _current_report_state_snapshot(include_history_extras=True)
+            state["jump_df"] = _athlete_payload_jump_df()
+            tiles = list(athlete_today_tiles(state, athlete) or [])
+        except Exception:
+            tiles = []
+    if tiles:
+        items = []
+        for tile in tiles:
+            value = html.escape(str(tile["value"]))
+            number, _, unit = value.partition(" ")
+            unit_html = f' <span class="th-num-unit">{unit}</span>' if unit else ""
+            items.append(
+                '<div class="th-num">'
+                f'<span class="th-num-label">{html.escape(str(tile["label"]))}</span>'
+                f'<span class="th-num-value">{number}{unit_html}</span>'
+                f'<span class="th-num-note">{html.escape(str(tile["note"]))}</span>'
+                "</div>"
+            )
+        body = "".join(items)
+    else:
+        body = '<div class="th-num-empty">Sin evaluaciones de plataforma para mostrar CMJ, DJ RSI e IMTP.</div>'
+    st.markdown(
+        f'<section class="th-navy-block" aria-label="Tus números hoy"><div class="th-num-grid">{body}</div></section>',
+        unsafe_allow_html=True,
+    )
+
+
 @st.fragment
 def _render_atleta_view():
     """Atleta = Profile + Analisis Plataforma + lo individual de Load, un solo selector."""
-    athlete = st.selectbox("Atleta", _athlete_options(), key="atleta_sel")
+    title_col, select_col = st.columns([3, 1], vertical_alignment="bottom")
+    with select_col:
+        athlete = st.selectbox("Atleta", _athlete_options(), key="atleta_sel")
+    with title_col:
+        _render_athlete_title(athlete)
+    _render_athlete_numbers_block(athlete)
     tabs = st.tabs(list(ATLETA_TABS), key="atleta_tab", on_change="rerun")
     renderers = (
         _render_athlete_summary_tab,
