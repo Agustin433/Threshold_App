@@ -183,7 +183,9 @@ class SameAcwrEverywhereTest(_GateCase):
         for forbidden in ("acwr_display_text(", "acwr_unavailable_reason(", "coverage_from_acwr_frame(",
                           "_weekly_acwr_display(", "_acwr_reason_text("):
             self.assertNotIn(forbidden, source)
-        self.assertGreaterEqual(source.count("_acwr_reading_for("), 4)  # definicion + Carga, Hoy, Equipo
+        self.assertGreaterEqual(source.count("_acwr_reading_for("), 2)  # definicion + Hoy
+        # Carga, Equipo y la columna de Hoy leen la fachada del PDF (que usa el gate unico).
+        self.assertGreaterEqual(source.count("_load_readout_for("), 4)
 
 
 class WeeklyChartTest(_GateCase):

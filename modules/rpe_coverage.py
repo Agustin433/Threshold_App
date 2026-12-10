@@ -135,6 +135,10 @@ def sessions_to_target(session_dates, logged_dates, reference_date: object) -> t
     sessions = _days(session_dates)
     sessions = sessions[sessions <= reference]
     logged = sessions[np.isin(sessions, _days(logged_dates))]
+    # Sin sesiones en los ultimos 14 dias no hay dias habituales que proyectar:
+    # el atleta dejo de entrenar, no de registrar.
+    if len(sessions) and inactive_text(pd.Timestamp(sessions[-1]), reference_date):
+        return None, None
 
     def meets(day: np.datetime64, extra: int) -> bool:
         start = day - np.timedelta64(COVERAGE_WINDOW_DAYS - 1, "D")
@@ -193,6 +197,8 @@ class RpeCoverage:
     # no hay dias habituales.
     to_target: int | None = None
     target_date: pd.Timestamp | None = None
+    # Ultima sesion completada hasta la fecha de referencia (None si no hubo).
+    last_session: pd.Timestamp | None = None
 
     @property
     def coverage(self) -> float | None:
@@ -208,20 +214,25 @@ class RpeCoverage:
         return self.coverage is not None and self.coverage >= COVERAGE_MIN - 1e-9
 
     @property
+    def inactive_text(self) -> str:
+        """"Sin entrenamientos desde dd/mm" si no hubo sesiones en los ultimos 14 dias; si no, ""."""
+        return inactive_text(self.last_session, self.reference_date)
+
+    @property
     def forming(self) -> bool:
-        """Supero el 70% pero con menos de 4 semanas seguidas >= 70%."""
-        return self.meets and self.streak_weeks < FORMATION_WEEKS
+        """Supero el 70% pero con menos de 4 semanas seguidas >= 70% (no aplica si dejo de entrenar)."""
+        return self.meets and self.streak_weeks < FORMATION_WEEKS and not self.inactive_text
 
     @property
     def register_text(self) -> str:
-        """"" si ya cumple; si no, el pedido con la proyeccion (si la hay)."""
-        if self.meets:
+        """"" si ya cumple o si dejo de entrenar; si no, el pedido con la proyeccion (si la hay)."""
+        if self.meets or self.inactive_text:
             return ""
         return register_rpe_text(self.to_target, self.target_date)
 
     @property
     def projection_label(self) -> str:
-        return projection_label(self.to_target, self.target_date)
+        return self.inactive_text or projection_label(self.to_target, self.target_date)
 
     @property
     def formation_text(self) -> str:
@@ -329,7 +340,15 @@ def rpe_coverage(session_dates, logged_dates, reference_date: object) -> RpeCove
     formation = formation_by_week(weekly_coverage(session_dates, logged_dates, until=reference))
     streak, stable_from = streak_at(formation, reference)
     to_target, target_date = sessions_to_target(session_dates, logged_dates, reference)
-    return RpeCoverage(reference, sessions, logged, streak, stable_from, to_target, target_date)
+    return RpeCoverage(
+        reference, sessions, logged, streak, stable_from, to_target, target_date, _last_session(session_dates, reference)
+    )
+
+
+def _last_session(session_dates, reference_date: object) -> pd.Timestamp | None:
+    days = _days(session_dates)
+    days = days[days <= _day(reference_date)]
+    return pd.Timestamp(days[-1]) if len(days) else None
 
 
 def rolling_coverage_counts(calendar: pd.DatetimeIndex, session_dates, logged_dates) -> tuple[np.ndarray, np.ndarray]:
@@ -423,7 +442,10 @@ def coverage_from_acwr_frame(acwr_df: pd.DataFrame | None, reference_date: objec
         sessions, logged = int(last["Sesiones_completadas_28d"]), int(last["Sesiones_con_RPE_28d"])
     else:
         sessions, logged = streak_source.sessions, streak_source.logged
-    return RpeCoverage(reference, sessions, logged, streak_source.streak_weeks, streak_source.stable_from)
+    return RpeCoverage(
+        reference, sessions, logged, streak_source.streak_weeks, streak_source.stable_from,
+        last_session=streak_source.last_session,
+    )
 
 
 @dataclass(frozen=True)

@@ -202,6 +202,12 @@ def _load_step(readings: Mapping[str, object]) -> tuple[dict, list[str]]:
     coverage_item = next((item for item in items if item.code == psum.LOAD_RPE_COVERAGE), None)
     if coverage_item is not None and coverage is not None and coverage.pct is not None and not coverage.meets:
         today_lines.insert(0, coverage_item.text)
+    # Dejo de entrenar (14+ dias): a Hoy va la lectura de carga ("Sin
+    # entrenamientos desde dd/mm"), no un pedido de registro.
+    reading_item = next((item for item in items if item.code == psum.LOAD_READING), None)
+    if reading_item is not None and coverage is not None and coverage.inactive_text:
+        today_lines = [line for line in today_lines if line != (coverage_item.text if coverage_item else None)]
+        today_lines.insert(0, reading_item.text)
     if srpe.isna().all() and sessions == 0:
         return _step("carga", "Carga", eyebrow, title, STATUS_INSUFFICIENT,
                      [f"Sin sRPE ni sesiones registradas en las últimas {psum.SUMMARY_LOAD_WEEKS} semanas."],

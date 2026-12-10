@@ -1,0 +1,292 @@
+"""PR W: el dashboard dice de la carga lo mismo que el PDF profe.
+
+Se levanta app.py con AppTest sobre el store sintetico de los PDF (Ignacio,
+Lucas y Mateo; reloj al domingo 22/11) y se compara cada vista contra el
+payload del PDF (`report_generator.athlete_load_readout`, armado con el
+mismo estado de sesion) y contra el texto del PDF profe:
+
+- Hoy: KPI de registro (% RPE, % bienestar, "Para ver su carga") y Bloque 1
+  (ACWR, lectura de carga; monotonia/strain en la semana analizada del PDF).
+- Atleta > Resumen: tarjeta de ACWR, registro y carga.
+- Atleta > Carga y bienestar: ACWR, monotonia, strain, registro y carga.
+- Atleta > Recorrido: el payload que recibe el componente.
+- Equipo > Carga del grupo: la fila del atleta.
+- Mateo (sin entrenar desde el 06/11): una sola linea de carga, "Sin
+  entrenamientos desde 06/11" en todas las superficies, sin "No evaluable"
+  y sin pedido de registro.
+"""
+
+from __future__ import annotations
+
+import importlib
+import os
+import re
+import shutil
+import unicodedata
+import unittest
+import uuid
+from contextlib import ExitStack
+from io import BytesIO
+from pathlib import Path
+from unittest import mock
+
+import pandas as pd
+from streamlit.testing.v1 import AppTest
+
+from modules import report_generator as rg
+from modules.app_clock import frozen_app_now
+from tests.test_acwr_single_gate import CUT, NOW, _cut_frames
+from tests.test_athlete_journey import COHORT, LOW, _profiles, _raw, _raw_takes, _rpe, _wellness
+
+APP_PY = Path(__file__).resolve().parent.parent / "app.py"
+TMP_ROOT = Path(__file__).resolve().parent / ".tmp_load_contract"
+ATHLETES = (COHORT, LOW, CUT)
+INACTIVE = "Sin entrenamientos desde 06/11"
+
+
+def _plain(text: object) -> str:
+    text = re.sub(r"<[^>]+>", " ", str(text))
+    text = unicodedata.normalize("NFKD", text)
+    text = "".join(char for char in text if not unicodedata.combining(char))
+    return re.sub(r"\s+", " ", text).strip().lower()
+
+
+def _frames(at: AppTest) -> list[pd.DataFrame]:
+    out = []
+    for element in at.dataframe:
+        value = element.value
+        out.append(value.data if hasattr(value, "data") else value)
+    return out
+
+
+def _table_with(at: AppTest, column: str) -> pd.DataFrame:
+    for frame in _frames(at):
+        if column in frame.columns:
+            return frame.reset_index(drop=True)
+    raise AssertionError(f"No hay tabla con la columna {column}")
+
+
+def _row(table: pd.DataFrame, athlete: str) -> pd.Series:
+    match = table[table["Atleta"].astype(str).str.startswith(athlete)]
+    if match.empty:
+        raise AssertionError(f"{athlete} no esta en la tabla {list(table.columns)}")
+    return match.iloc[0]
+
+
+def _texts(at: AppTest) -> str:
+    parts = [str(e.value) for e in [*at.markdown, *at.caption, *at.info, *at.warning, *at.success]]
+    return _plain(" ".join(parts))
+
+
+class DashboardLoadContractTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._stack = ExitStack()
+        cls._original_store = os.environ.get("THRESHOLD_STORE_DIR")
+        cls.tmp = TMP_ROOT / uuid.uuid4().hex[:8]
+        store = cls.tmp / "store"
+        store.mkdir(parents=True)
+        os.environ["THRESHOLD_STORE_DIR"] = str(store)
+        import local_store
+
+        importlib.reload(local_store)
+        cut_raw, cut_rpe = _cut_frames()
+        local_store.save_dataset("jump_df", _raw_takes())
+        local_store.save_dataset("athlete_profile_df", _profiles())
+        local_store.save_dataset("rpe_df", pd.concat([_rpe(), cut_rpe], ignore_index=True))
+        local_store.save_dataset("raw_df", pd.concat([_raw(), cut_raw], ignore_index=True))
+        local_store.save_dataset("wellness_df", _wellness())
+
+        cls._stack.enter_context(frozen_app_now(NOW))
+        cls.journeys: dict[str, dict] = {}
+        import modules.journey_component as journey_component
+
+        def _record(journey, *args, **kwargs):
+            cls.journeys[str(journey.get("athlete"))] = journey
+
+        cls._stack.enter_context(mock.patch.object(journey_component, "render_athlete_journey", _record))
+        cls.at = AppTest.from_file(str(APP_PY), default_timeout=300)
+        cls.at.run()
+        assert not cls.at.exception, cls.at.exception
+        state = {key: cls.at.session_state[key] for key in (
+            "jump_df", "rpe_df", "wellness_df", "completion_df", "raw_df", "maxes_df", "acwr_dict", "mono_dict",
+            "weekly_summaries", "athlete_profile_df", "rep_load_df",
+        ) if key in cls.at.session_state}
+        cls.state = state
+        cls.readout = {name: rg.athlete_load_readout(dict(state), name) for name in ATHLETES}
+        cls.pdf: dict[str, list[str]] = {}
+        from pypdf import PdfReader
+
+        for name in ATHLETES:
+            pdf = rg.generate_visual_report_pdf(dict(state), name, "profe")
+            cls.pdf[name] = [_plain(page.extract_text() or "") for page in PdfReader(BytesIO(pdf)).pages]
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._stack.close()
+        if cls._original_store is None:
+            os.environ.pop("THRESHOLD_STORE_DIR", None)
+        else:
+            os.environ["THRESHOLD_STORE_DIR"] = cls._original_store
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+        if TMP_ROOT.exists() and not any(TMP_ROOT.iterdir()):
+            TMP_ROOT.rmdir()
+
+    # ── navegacion ────────────────────────────────────────────────────
+    def _view(self, name: str) -> None:
+        nav = next(bg for bg in self.at.button_group if bg.label == "Vista principal")
+        nav.set_value(name).run()
+        self.assertFalse(self.at.exception, self.at.exception)
+
+    def _athlete_tab(self, athlete: str, tab: str) -> None:
+        self._view("Atleta")
+        self.at.selectbox(key="atleta_sel").set_value(athlete).run()
+        self.at.session_state["atleta_tab"] = tab
+        self.at.run()
+        self.assertFalse(self.at.exception, self.at.exception)
+
+    def _pdf_exec(self, athlete: str) -> str:
+        return next(page for page in self.pdf[athlete] if "cobertura / calidad" in page)
+
+    def _pdf_annex(self, athlete: str) -> str:
+        """Pagina del anexo de carga + la siguiente (la lectura final puede pasar de pagina)."""
+        pages = self.pdf[athlete]
+        index = next(i for i, page in enumerate(pages) if "tolerancia de carga" in page)
+        return " ".join(pages[index : index + 2])
+
+    # ── PDF: el payload es lo que se imprime ──────────────────────────
+    def test_readout_is_what_the_pdf_prints(self) -> None:
+        for athlete in ATHLETES:
+            with self.subTest(athlete=athlete):
+                readout = self.readout[athlete]
+                executive = self._pdf_exec(athlete)
+                annex = self._pdf_annex(athlete)
+                self.assertIn(_plain(readout["registration_text"]), executive)
+                self.assertEqual(executive.count("- carga:"), 1, executive)
+                self.assertIn(_plain(f"Carga: {readout['load_line']}"), executive)
+                self.assertIn(_plain(f"Carga: {readout['load_line']}"), self.pdf[athlete][1])
+                self.assertIn(_plain(readout["acwr_text"]), annex)
+                self.assertIn(_plain(f"Monotonía {readout['monotony_text']}"), annex)
+                self.assertIn(_plain(f"Strain {readout['strain_text']}"), annex)
+                self.assertIn(_plain(readout["final_reading"]), annex)
+
+    # ── Hoy ───────────────────────────────────────────────────────────
+    def test_hoy_registration_kpi(self) -> None:
+        self._view("Hoy")
+        table = _table_with(self.at, "Para ver su carga")
+        for athlete in ATHLETES:
+            with self.subTest(athlete=athlete):
+                readout, row = self.readout[athlete], _row(table, athlete)
+                self.assertEqual(row["RPE %"], round(readout["rpe_pct"], 0))
+                self.assertEqual(row["Bienestar %"], round(readout["wellness_pct"], 0))
+        self.assertEqual(_row(table, CUT)["Para ver su carga"], INACTIVE)
+
+    def test_hoy_weekly_block_current_week(self) -> None:
+        self._view("Hoy")
+        table = _table_with(self.at, "ACWR EWMA (contexto)")
+        for athlete in (COHORT, LOW):  # Mateo no entreno esta semana: no tiene fila.
+            with self.subTest(athlete=athlete):
+                readout, row = self.readout[athlete], _row(table, athlete)
+                self.assertEqual(row["ACWR EWMA (contexto)"], readout["acwr"]["display"])
+                self.assertEqual(row["Lectura de carga (PDF)"], readout["load_line"])
+        self.assertTrue(table[table["Atleta"].astype(str).str.startswith(CUT)].empty)
+
+    def test_hoy_weekly_block_in_the_pdf_week(self) -> None:
+        """Monotonia/strain de Hoy en la semana analizada del PDF == anexo."""
+        for athlete in ATHLETES:
+            with self.subTest(athlete=athlete):
+                readout = self.readout[athlete]
+                week = pd.Timestamp(pd.to_datetime(readout["week_label"].split(" - ")[0], dayfirst=True))
+                self._view("Hoy")
+                self.at.selectbox(key="decision_week").set_value(week).run()
+                self.assertFalse(self.at.exception, self.at.exception)
+                row = _row(_table_with(self.at, "ACWR EWMA (contexto)"), athlete)
+                self.assertEqual(str(row["Monotonia"]), readout["monotony_text"])
+                self.assertEqual(str(row["Strain"]), readout["strain_text"])
+        self._view("Hoy")
+        self.at.selectbox(key="decision_week").set_value(self.at.selectbox(key="decision_week").options[0]).run()
+
+    # ── Atleta ────────────────────────────────────────────────────────
+    def test_atleta_resumen_card(self) -> None:
+        for athlete in ATHLETES:
+            with self.subTest(athlete=athlete):
+                self._athlete_tab(athlete, "Resumen")
+                text, readout = _texts(self.at), self.readout[athlete]
+                self.assertIn(_plain(f"ACWR EWMA (contexto): {readout['acwr']['text']}"), text)
+                self.assertIn(_plain(f"Registro: {readout['registration_text']}"), text)
+                self.assertIn(_plain(f"Carga: {readout['load_line']}"), text)
+
+    def test_atleta_carga_y_bienestar(self) -> None:
+        for athlete in ATHLETES:
+            with self.subTest(athlete=athlete):
+                self._athlete_tab(athlete, "Carga y bienestar")
+                readout = self.readout[athlete]
+                metrics = {str(m.label): str(m.value) for m in self.at.metric}
+                # st.metric muestra el numero o "No calc."; el texto entero va en el caption.
+                for label, key in (("Monotonía (sem)", "monotony_text"), ("Strain (sem)", "strain_text")):
+                    value = readout[key]
+                    expected = value if value.replace(".", "", 1).isdigit() else "No calc."
+                    self.assertEqual(metrics[label], expected)
+                text = _texts(self.at)
+                self.assertIn(
+                    _plain(f"Monotonía: {readout['monotony_text']} · Strain: {readout['strain_text']}"), text
+                )
+                self.assertIn(_plain(readout["registration_text"]), text)
+                self.assertIn(_plain(f"ACWR EWMA: {readout['acwr']['text']}"), text)
+                self.assertIn(_plain(f"Carga: {readout['load_line']}"), text)
+                if readout["register_text"]:
+                    self.assertIn(_plain(readout["register_text"]), text)
+
+    def test_atleta_recorrido(self) -> None:
+        for athlete in ATHLETES:
+            with self.subTest(athlete=athlete):
+                self._athlete_tab(athlete, "Recorrido")
+                journey, readout = self.journeys[athlete], self.readout[athlete]
+                load = next(step for step in journey["steps"] if step["id"] == "carga")
+                nodes = {node["label"]: node["value"] for node in load["nodes"]}
+                self.assertEqual(nodes["ACWR"], readout["acwr"]["display"])
+                self.assertIn(f"Carga: {readout['load_line']}", load["lines"])
+                self.assertIn(f"ACWR EWMA: {readout['acwr_text']}.", load["lines"])
+                rpe = readout["registration"].rpe
+                self.assertTrue(any(line.startswith(f"RPE registrado en {rpe.pct:.0f}% ") for line in load["lines"]))
+
+    # ── Equipo ────────────────────────────────────────────────────────
+    def test_equipo_carga_del_grupo(self) -> None:
+        self._view("Equipo")
+        self.at.session_state["equipo_tab"] = "Carga del grupo"
+        self.at.run()
+        self.assertFalse(self.at.exception, self.at.exception)
+        table = _table_with(self.at, "Lectura de carga")
+        for athlete in ATHLETES:
+            with self.subTest(athlete=athlete):
+                readout, row = self.readout[athlete], _row(table, athlete)
+                self.assertEqual(row["RPE 28 d"], f"{readout['rpe_pct']:.0f}%")
+                self.assertEqual(row["Bienestar 28 d"], f"{readout['wellness_pct']:.0f}%")
+                self.assertEqual(row["ACWR EWMA (contexto)"], readout["acwr_text"])
+                self.assertEqual(row["Monotonía"], readout["monotony_text"])
+                self.assertEqual(row["Strain"], readout["strain_text"])
+                self.assertEqual(row["Lectura de carga"], readout["load_line"])
+
+    # ── Mateo: dejo de entrenar ───────────────────────────────────────
+    def test_mateo_single_load_line_without_projection(self) -> None:
+        readout = self.readout[CUT]
+        self.assertEqual(readout["load_line"], f"{INACTIVE}.")
+        self.assertEqual(readout["register_text"], "")
+        self.assertTrue(readout["acwr"]["display"].startswith("ACWR al 06/11: "))
+        pdf = " ".join(self.pdf[CUT])
+        self.assertNotIn("no evaluable", pdf)
+        self.assertNotIn("registra tu rpe", pdf)
+        self.assertNotIn("estable desde", pdf)
+        self.assertEqual(self._pdf_exec(CUT).count("- carga:"), 1)
+        for page in (self.pdf[CUT][1], self._pdf_exec(CUT), self._pdf_annex(CUT)):
+            self.assertIn(_plain(INACTIVE), page)
+        from modules import athlete_journey as aj
+
+        journey = aj.build_athlete_journey(rg.professional_summary_readings(dict(self.state), CUT, today=NOW.normalize()))
+        hoy = next(step for step in journey["steps"] if step["id"] == "hoy")
+        self.assertIn(f"Carga: {INACTIVE}.", hoy["lines"])
+        self.assertFalse(any("Registrá tu RPE" in line for line in hoy["lines"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

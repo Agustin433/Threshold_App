@@ -335,14 +335,17 @@ class StructuredAlertsTest(_StoreCase):
         self.assertNotIn(sessions_text, hoy)
 
     def test_text_api_unchanged_for_the_pdf(self) -> None:
-        readings = rg.professional_summary_readings(self._fresh_state(), COHORT, today=TODAY)
+        # `today` es la fecha del reporte: la lectura de carga (anexo) usa el reloj de la app.
+        with frozen_app_now(TODAY + pd.Timedelta(hours=12)):
+            readings = rg.professional_summary_readings(self._fresh_state(), COHORT, today=TODAY)
         self.assertEqual(
             psum.data_quality_alerts(readings["history"], readings["delta_df"], today=TODAY),
             [item.text for item in readings["alert_items"]],
         )
         self.assertEqual(
             psum.weekly_load_lines(readings["weekly"], readings["rpe_history"], COHORT,
-                                   coverage=readings["coverage"], acwr=readings["acwr"]),
+                                   coverage=readings["coverage"], acwr=readings["acwr"],
+                                   load_line=readings["load_readout"]["load_line"]),
             [item.text for item in readings["load_items"]],
         )
 

@@ -76,6 +76,7 @@ LOAD_NO_SRPE = "no_srpe"
 LOAD_WEEKS_WITHOUT_RPE = "weeks_without_rpe"
 LOAD_ACWR_NO_DATA = "acwr_no_data"
 LOAD_ACWR = "acwr"
+LOAD_READING = "load_reading"
 
 
 def _number(value: object) -> float | None:
@@ -389,6 +390,7 @@ def weekly_load_line_items(
     *,
     coverage=None,
     acwr=None,
+    load_line: str = "",
 ) -> list[SummaryItem]:
     """Con codigo: lo que el grafico no dice solo: cobertura de RPE, ACWR, semanas sin RPE.
 
@@ -413,6 +415,10 @@ def weekly_load_line_items(
         lines.append(SummaryItem(LOAD_RPE_COVERAGE, coverage_line))
     if acwr_has_row:
         lines.append(SummaryItem(LOAD_ACWR, f"ACWR EWMA: {acwr_text}."))
+    if str(load_line or "").strip():
+        # La misma linea de carga que el ejecutivo y el dashboard
+        # (`report_generator.professional_load_line`).
+        lines.append(SummaryItem(LOAD_READING, f"Carga: {str(load_line).strip()}"))
     srpe = pd.to_numeric(weekly["srpe"], errors="coerce")
     sessions = pd.to_numeric(weekly["sessions"], errors="coerce").fillna(0).astype(int)
     total = int(sessions.sum())
@@ -437,9 +443,13 @@ def weekly_load_lines(
     *,
     coverage=None,
     acwr=None,
+    load_line: str = "",
 ) -> list[str]:
     """Texto de `weekly_load_line_items` (lo que muestra el PDF)."""
-    return [item.text for item in weekly_load_line_items(weekly, rpe_df, athlete, coverage=coverage, acwr=acwr)]
+    return [
+        item.text
+        for item in weekly_load_line_items(weekly, rpe_df, athlete, coverage=coverage, acwr=acwr, load_line=load_line)
+    ]
 
 
 def wellness_lines(wellness: dict[str, object]) -> list[str]:

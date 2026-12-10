@@ -184,7 +184,10 @@ class SessionsToTargetTest(unittest.TestCase):
         self.assertEqual(habitual_weekdays(sessions, TODAY), set())
         self.assertEqual(sessions_to_target(sessions, [], TODAY), (None, None))
         coverage = rpe_coverage(sessions, [], TODAY)
-        self.assertEqual(coverage.register_text, "Registrá tu RPE en cada sesión")
+        # PR W: dejo de entrenar (14+ dias): ni pedido de registro ni proyeccion.
+        last = sessions[0]
+        self.assertEqual(coverage.register_text, "")
+        self.assertEqual(coverage.projection_label, f"Sin entrenamientos desde {last:%d/%m}")
         self.assertEqual(projection_label(None, None), "sin proyección")
 
     def test_single_weekday_falls_back_to_any_session_day(self):
