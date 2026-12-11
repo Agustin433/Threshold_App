@@ -138,6 +138,9 @@ THEME_CSS = f"""
   background: var(--th-navy-900);
   color: #ffffff;
 }}
+/* Fondo navy => texto claro tambien en los hijos del boton (el rotulo es un
+   <p> con color propio de Streamlit). Mismo selector estable que el fondo. */
+.st-key-main_surface_view button[role="radio"][aria-checked="true"]:not([disabled]) * {{ color: #ffffff; }}
 .st-key-main_surface_view button[role="radio"]:focus-visible {{ outline: 2px solid var(--th-accent); outline-offset: 2px; }}
 
 /* Aviso de persistencia: visible siempre, en una franja compacta. */
@@ -359,19 +362,28 @@ table.hoy-load td.neg {{ color: var(--th-danger); font-weight: 600; }}
   gap: 0;
 }}
 .st-key-atleta_numbers .stMetric {{ background: transparent; border: none; padding: 0; }}
+/* Color del texto sobre el navy: solo con la key del contenedor, clases
+   estables (.stApp, .stMarkdown) y etiquetas (label). Ningun data-testid:
+   si Streamlit cambia sus testid, el texto sigue claro sobre el fondo.
+   .stApp sube la especificidad por encima de las reglas propias de Streamlit. */
+.stApp .st-key-atleta_numbers,
+.stApp .st-key-atleta_numbers * {{ color: #ffffff; }}
+/* Rotulos (label del metric) y fechas (el st.caption vive en .stMarkdown). */
+.stApp .st-key-atleta_numbers label,
+.stApp .st-key-atleta_numbers label *,
+.stApp .st-key-atleta_numbers .stMarkdown,
+.stApp .st-key-atleta_numbers .stMarkdown * {{ color: var(--th-navy-100); }}
 .st-key-atleta_numbers .stMetric label p {{
   font-family: var(--th-mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase;
-  color: var(--th-navy-100);
 }}
-/* Valor del metric en el bloque navy (mismo ancla que la regla general). */
+/* Solo tamano y peso: data-testid="stMetricValue" y "stCaptionContainer" son
+   los unicos anclas del valor y del caption. Si cambian, se pierde el tamano,
+   no la legibilidad (el color va arriba, sin testid). */
 .st-key-atleta_numbers .stMetric [data-testid="stMetricValue"] {{
-  font-family: var(--th-display); font-weight: 400; font-size: 44px; line-height: 1.05; color: #ffffff;
+  font-family: var(--th-display); font-weight: 400; font-size: 44px; line-height: 1.05;
 }}
-/* Fecha bajo cada numero: st.caption no tiene clase propia (comparte
-   .stMarkdown con el texto comun); data-testid="stCaptionContainer" es el
-   unico ancla que distingue el caption. */
 .st-key-atleta_numbers [data-testid="stCaptionContainer"],
-.st-key-atleta_numbers [data-testid="stCaptionContainer"] p {{ color: var(--th-navy-100); font-size: 13px; }}
+.st-key-atleta_numbers [data-testid="stCaptionContainer"] p {{ font-size: 13px; }}
 @media (max-width: 640px) {{
   .st-key-atleta_numbers {{ padding: 20px; }}
   .st-key-atleta_numbers .stMetric [data-testid="stMetricValue"] {{ font-size: 34px; }}
@@ -406,7 +418,10 @@ table.hoy-load td.neg {{ color: var(--th-danger); font-weight: 600; }}
   font-size: 11px;
   margin-right: 6px;
 }}
-.st-key-atleta_tab [role="tab"] p {{ color: inherit; font-size: 14px; }}
+/* El riel es navy: el texto de cada pestana (y de sus hijos) toma el color
+   de la pestana, nunca el de Streamlit. */
+.st-key-atleta_tab [role="tab"] * {{ color: inherit; }}
+.st-key-atleta_tab [role="tab"] p {{ font-size: 14px; }}
 .st-key-atleta_tab [role="tab"]:hover {{ color: #ffffff; }}
 .st-key-atleta_tab [role="tab"][aria-selected="true"] {{
   background: var(--th-navy-800);
@@ -421,7 +436,6 @@ table.hoy-load td.neg {{ color: var(--th-danger); font-weight: 600; }}
 .stMetric [data-testid="stMetricValue"] {{
   font-family: var(--th-mono);
   font-weight: 500;
-  color: var(--th-ink);
 }}
 .stMetric {{
   background: var(--th-card);
