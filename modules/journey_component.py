@@ -39,30 +39,30 @@ _HTML = """
 """
 
 _CSS = """
-.tj-root { font-family: var(--st-font, sans-serif); color: #ffffff; outline: none; }
-.tj-root:focus-visible { box-shadow: 0 0 0 2px #ffffff, 0 0 0 4px #0d3c5e; border-radius: 16px; }
+.tj-root { font-family: 'Public Sans', var(--st-font, sans-serif); color: #ffffff; outline: none; }
+.tj-root:focus-visible { box-shadow: 0 0 0 2px #ffffff, 0 0 0 4px #123f61; border-radius: 16px; }
 .tj-panel { display: flex; flex-wrap: wrap; background: #001843; border-radius: 16px 16px 0 0; min-height: 520px; }
 .tj-text { flex: 0 1 380px; min-width: 260px; box-sizing: border-box; padding: 32px; display: flex; flex-direction: column; gap: 12px; }
-.tj-kicker { font-family: var(--st-code-font, monospace); font-size: 11px; letter-spacing: 0.08em; color: #dfe9f0; }
-.tj-eyebrow { font-family: var(--st-code-font, monospace); font-size: 13px; letter-spacing: 0.08em; }
-.tj-title { margin: 0; font-size: 30px; line-height: 1.1; font-weight: 800; color: #ffffff; }
+.tj-kicker { font-family: 'IBM Plex Mono', var(--st-code-font, monospace); font-size: 11px; letter-spacing: 0.08em; color: #dfe9f0; }
+.tj-eyebrow { font-family: 'IBM Plex Mono', var(--st-code-font, monospace); font-size: 13px; letter-spacing: 0.08em; }
+.tj-title { margin: 0; font-family: 'Archivo Black', Impact, sans-serif; font-size: 30px; line-height: 1.1; font-weight: 400; color: #ffffff; }
 .tj-status { font-size: 12px; color: #dfe9f0; }
 .tj-status:empty { display: none; }
 .tj-lines { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; line-height: 1.45; color: #dfe9f0; }
 .tj-nodes { display: flex; flex-wrap: wrap; gap: 8px; }
 .tj-chip { background: transparent; color: #ffffff; border: 1px solid #dfe9f0; border-radius: 4px; padding: 8px 10px; min-height: 40px; font-size: 13px; cursor: pointer; font-family: inherit; }
 .tj-chip[aria-pressed="true"] { background: #ffffff; color: #001843; }
-.tj-chip .v { font-family: var(--st-code-font, monospace); margin-left: 6px; }
+.tj-chip .v { font-family: 'IBM Plex Mono', var(--st-code-font, monospace); margin-left: 6px; }
 .tj-chip.empty { border-style: dashed; color: #dfe9f0; }
 .tj-nav { margin-top: auto; display: flex; align-items: center; gap: 12px; }
 .tj-nav button { background: transparent; color: #ffffff; border: 1px solid #dfe9f0; border-radius: 999px; width: 44px; height: 44px; font-size: 18px; cursor: pointer; }
 .tj-nav button:disabled { opacity: 0.35; cursor: default; }
-.tj-count { font-family: var(--st-code-font, monospace); font-size: 12px; color: #dfe9f0; }
+.tj-count { font-family: 'IBM Plex Mono', var(--st-code-font, monospace); font-size: 12px; color: #dfe9f0; }
 .tj-stage { flex: 1 1 360px; min-width: 0; position: relative; min-height: 400px; touch-action: pan-y; }
 .tj-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .tj-rail { display: flex; overflow-x: auto; background: #001843; border-top: 1px solid #114165; border-radius: 0 0 16px 16px; }
 .tj-tab { flex: 1 0 auto; background: transparent; color: #dfe9f0; border: none; border-bottom: 2px solid transparent; padding: 12px 14px; min-height: 48px; cursor: pointer; font-size: 14px; white-space: nowrap; font-family: inherit; }
-.tj-tab .n { font-family: var(--st-code-font, monospace); font-size: 11px; margin-right: 6px; }
+.tj-tab .n { font-family: 'IBM Plex Mono', var(--st-code-font, monospace); font-size: 11px; margin-right: 6px; }
 .tj-tab[aria-selected="true"] { background: #0a2452; color: #ffffff; border-bottom-color: #ffffff; }
 .tj-tab.insufficient { color: #8fa3b8; }
 .tj-tab:focus-visible, .tj-chip:focus-visible, .tj-nav button:focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; }
@@ -127,8 +127,8 @@ function draw(inst, time) {
       ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       const u = unit(cx, cy, x, y);
       label(ctx, x, y, u[0], u[1], 10, [
-        { text: node.label, font: "12px sans-serif", color: "#dfe9f0" },
-        { text: node.value || "sin dato", font: "11px monospace", color: "#ffffff" },
+        { text: node.label, font: "12px 'Public Sans', sans-serif", color: "#dfe9f0" },
+        { text: node.value || "sin dato", font: "11px 'IBM Plex Mono', monospace", color: "#ffffff" },
       ]);
     });
   }
@@ -159,8 +159,8 @@ function draw(inst, time) {
       ctx.fillStyle = node.value ? (hl ? "#ffffff" : "#dfe9f0") : "#001843"; ctx.strokeStyle = "#dfe9f0";
       ctx.beginPath(); ctx.arc(sx, sy, hl ? 6 : 3.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       if (active || conv < 0.5) {
-        const u = unit(x, y, sx, sy), lines = [{ text: node.label, font: (hl ? "600 " : "") + "12px sans-serif", color: "#dfe9f0" }];
-        if (active) lines.push({ text: node.value || "sin dato", font: "11px monospace", color: "#ffffff" });
+        const u = unit(x, y, sx, sy), lines = [{ text: node.label, font: (hl ? "600 " : "") + "12px 'Public Sans', sans-serif", color: "#dfe9f0" }];
+        if (active) lines.push({ text: node.value || "sin dato", font: "11px 'IBM Plex Mono', monospace", color: "#ffffff" });
         label(ctx, sx, sy, u[0], u[1], 9, lines);
       }
       ctx.globalAlpha = 1;
@@ -172,8 +172,8 @@ function draw(inst, time) {
     ctx.beginPath(); ctx.arc(x, y, rad, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); ctx.setLineDash([]);
     const toCenter = unit(x, y, cx, cy);
     label(ctx, x, y, toCenter[0] * 0.2, toCenter[1] >= 0 ? 1 : -1, rad + 6, [
-      { text: step.label.toUpperCase(), font: "600 12px monospace", color: "#ffffff" },
-      ...(empty ? [{ text: "SIN DATO", font: "11px monospace", color: "#8fa3b8" }] : []),
+      { text: step.label.toUpperCase(), font: "600 12px 'IBM Plex Mono', monospace", color: "#ffffff" },
+      ...(empty ? [{ text: "SIN DATO", font: "11px 'IBM Plex Mono', monospace", color: "#8fa3b8" }] : []),
     ]);
     ctx.globalAlpha = 1;
   });
@@ -182,7 +182,7 @@ function draw(inst, time) {
   ctx.fillStyle = "#f7f7f7"; ctx.beginPath(); ctx.arc(cx, cy, cr, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = "#001843"; ctx.textBaseline = "middle";
   const size = Math.min(cr * 0.5, (cr * 1.7) / Math.max(4, name.length) * 1.6);
-  ctx.font = "800 " + Math.round(size) + "px sans-serif"; ctx.fillText(name, cx, cy + 1);
+  ctx.font = Math.round(size) + "px 'Archivo Black', sans-serif"; ctx.fillText(name, cx, cy + 1);
   ctx.textBaseline = "alphabetic";
 }
 
