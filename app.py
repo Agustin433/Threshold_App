@@ -36,7 +36,13 @@ from modules.professional_summary import (
     neuromuscular_profile_view,
 )
 from modules.athlete_journey import build_athlete_journey_from_state
-from modules.hoy_component import render_hoy_panel
+from modules.hoy_component import (
+    ALERT_CATEGORY_LABELS,
+    ALERT_SEVERITY_LABELS,
+    hoy_title,
+    panel_alerts,
+    render_hoy_panel,
+)
 from modules.journey_component import render_athlete_journey
 from modules.ui_theme import brand_icon_src, brand_page_icon, inject_theme
 from charts.athlete_charts import (
@@ -1667,13 +1673,8 @@ def render_evaluation_source_selector(key: str, jump_df: pd.DataFrame | None) ->
 
 
 # Rotulos de producto para el feed de alertas (los codigos internos no se muestran).
-ALERT_CATEGORY_LABELS = {
-    "evaluations": "Evaluaciones",
-    "data_quality": "Calidad de datos",
-    "load_risk": "Carga",
-    "adherence": "Adherencia",
-}
-ALERT_SEVERITY_LABELS = {"danger": "Alta", "warning": "Media", "info": "Baja"}
+# ALERT_CATEGORY_LABELS / ALERT_SEVERITY_LABELS viven en modules.hoy_component
+# (los usan el feed y el panel de Hoy).
 
 
 def render_product_alert_feed(alerts: list[dict[str, object]], max_items: int | None = None, empty_text: str = "Sin alertas activas."):
@@ -5690,28 +5691,6 @@ active_view_render_started_at = time.perf_counter()
 HOY_WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 
 
-def _hoy_high_priority_athletes(alert_feed: list[dict[str, object]]) -> int:
-    """Conteo del titulo de Hoy: atletas distintos con alguna alerta de prioridad alta."""
-    return len({
-        str(alert.get("athlete")).strip()
-        for alert in alert_feed or []
-        if alert.get("severity") == "danger" and str(alert.get("athlete") or "").strip()
-    })
-
-
-def _hoy_title(high_count: int) -> tuple[str, str]:
-    """Titulo en dos tonos de Hoy (el punto del primer tono lo pone el CSS)."""
-    if high_count <= 0:
-        return "Sin alertas altas", "Antes de entrenar."
-    noun = "atleta" if high_count == 1 else "atletas"
-    return f"{high_count} {noun} para mirar", "Antes de entrenar."
-
-
-def _short_athlete_name(name: str) -> str:
-    parts = str(name).split()
-    return f"{parts[0][0]}. {' '.join(parts[1:])}" if len(parts) > 1 and parts[0] else str(name)
-
-
 def _hoy_panel_payload(executive_alerts: list[dict[str, object]], eval_source: str) -> dict[str, object]:
     """Datos del panel navy: las alertas ejecutivas y el sRPE de la tabla de carga semanal.
 
@@ -5719,20 +5698,7 @@ def _hoy_panel_payload(executive_alerts: list[dict[str, object]], eval_source: s
     + `compare_weekly_load`, mismo Contexto y misma Semana que los selectores
     de abajo, ordenadas igual). No hay calculos nuevos: solo formato.
     """
-    alerts = []
-    for alert in executive_alerts or []:
-        severity = str(alert.get("severity", "info"))
-        raw_category = str(alert.get("category", "alert"))
-        athlete = str(alert.get("athlete") or "Equipo")
-        alerts.append({
-            "athlete": athlete,
-            "short": _short_athlete_name(athlete),
-            "priority": f"Prioridad {ALERT_SEVERITY_LABELS.get(severity, 'Baja')}",
-            "category": ALERT_CATEGORY_LABELS.get(raw_category, raw_category.replace("_", " ").capitalize()),
-            "title": str(alert.get("title", "")),
-            "message": str(alert.get("message", "")),
-            "action": str(alert.get("action", "")),
-        })
+    alerts = panel_alerts(executive_alerts)
 
     contexto = st.session_state.get("decision_contexto_filter", "Todos")
     if contexto not in ("Todos", *CONTEXTO_OPTIONS):
@@ -5897,8 +5863,9 @@ def _render_hoy_signals(overview_eval_source: str, header_slot=None) -> dict[str
             eval_detail = f"Última toma · {eval_athletes} atleta(s) · hace {days_since_eval} día(s)."
             eval_tone = "success" if days_since_eval <= 30 else "warning" if days_since_eval <= 60 else "danger"
 
-    # Titulo de la vista: cuantos atletas tienen una alerta de prioridad alta.
-    title, title_2 = _hoy_title(_hoy_high_priority_athletes(overview_alert_feed))
+    # Titulo de la vista: contado sobre las mismas alertas que muestra el
+    # panel (las ejecutivas), para que el numero y el riel coincidan.
+    title, title_2 = hoy_title(overview_executive_alerts)
     today = app_today()
     kicker = " · ".join([
         "Hoy",

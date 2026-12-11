@@ -15,6 +15,64 @@ import streamlit as st
 
 COMPONENT_NAME = "threshold_hoy_panel"
 
+# Rotulos de producto para las alertas (los codigos internos no se muestran).
+ALERT_CATEGORY_LABELS = {
+    "evaluations": "Evaluaciones",
+    "data_quality": "Calidad de datos",
+    "load_risk": "Carga",
+    "adherence": "Adherencia",
+}
+ALERT_SEVERITY_LABELS = {"danger": "Alta", "warning": "Media", "info": "Baja"}
+
+
+def short_athlete_name(name: str) -> str:
+    parts = str(name).split()
+    return f"{parts[0][0]}. {' '.join(parts[1:])}" if len(parts) > 1 and parts[0] else str(name)
+
+
+def panel_alerts(executive_alerts: list[dict[str, object]] | None) -> list[dict[str, str]]:
+    """Las alertas ejecutivas tal como las muestra el panel (mismo orden, solo formato)."""
+    items = []
+    for alert in executive_alerts or []:
+        severity = str(alert.get("severity", "info"))
+        severity = severity if severity in ALERT_SEVERITY_LABELS else "info"
+        raw_category = str(alert.get("category", "alert"))
+        athlete = str(alert.get("athlete") or "Equipo")
+        priority = ALERT_SEVERITY_LABELS[severity]
+        items.append({
+            "athlete": athlete,
+            "short": short_athlete_name(athlete),
+            "severity": severity,
+            "priority_short": priority,
+            "priority": f"Prioridad {priority}",
+            "category": ALERT_CATEGORY_LABELS.get(raw_category, raw_category.replace("_", " ").capitalize()),
+            "title": str(alert.get("title", "")),
+            "message": str(alert.get("message", "")),
+            "action": str(alert.get("action", "")),
+        })
+    return items
+
+
+def hoy_title(executive_alerts: list[dict[str, object]] | None) -> tuple[str, str]:
+    """Titulo en dos tonos de Hoy, contado sobre la MISMA lista que muestra el panel.
+
+    Primer tono sin punto final (lo pone el CSS de .module-title).
+    """
+    alerts = list(executive_alerts or [])
+    if not alerts:
+        return "Sin alertas altas", "Antes de entrenar."
+    high = [alert for alert in alerts if alert.get("severity") == "danger"]
+    athletes = {str(alert.get("athlete")).strip() for alert in high if str(alert.get("athlete") or "").strip()}
+    if athletes:
+        noun = "atleta" if len(athletes) == 1 else "atletas"
+        return f"{len(athletes)} {noun} para mirar", "Antes de entrenar."
+    count = len(alerts)
+    to_review = f"{count} {'alerta' if count == 1 else 'alertas'} para revisar."
+    if high:
+        # Altas solo de equipo (sin atleta): no se puede decir "Sin alertas altas".
+        return "Alertas altas del equipo", to_review
+    return "Sin alertas altas", to_review
+
 _HTML = """
 <section class="hp-root" aria-label="Alertas priorizadas y sRPE semanal">
   <div class="hp-split">
@@ -68,6 +126,8 @@ _CSS = """
 .hp-rail:empty { display: none; }
 .hp-tab { flex: 1 0 auto; background: transparent; color: #dfe9f0; border: none; border-bottom: 2px solid transparent; padding: 14px 16px; min-height: 48px; cursor: pointer; font-size: 14px; white-space: nowrap; font-family: inherit; }
 .hp-tab .n { font-family: 'IBM Plex Mono', var(--st-code-font, monospace); font-size: 11px; margin-right: 6px; }
+.hp-tab .pr { font-family: 'IBM Plex Mono', var(--st-code-font, monospace); font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; margin-left: 8px; padding: 2px 6px; border-radius: 4px; border: 1px solid rgba(223, 233, 240, 0.45); color: #dfe9f0; }
+.hp-tab .pr--danger { background: #f6e2e2; border-color: #f6e2e2; color: #8f2c2c; }
 .hp-tab[aria-selected="true"] { background: #0a2452; color: #ffffff; border-bottom-color: #ffffff; }
 .hp-tab:focus-visible { outline: 2px solid #ffffff; outline-offset: -4px; }
 @media (max-width: 640px) {
@@ -123,6 +183,8 @@ function render(inst) {
     b.setAttribute("aria-selected", String(k === i)); b.tabIndex = k === i ? 0 : -1;
     b.appendChild(el("span", "n", (k < 9 ? "0" : "") + (k + 1)));
     b.append(a.short || a.athlete);
+    if (a.priority_short) b.appendChild(el("span", "pr pr--" + (a.severity || "info"), a.priority_short));
+    b.setAttribute("aria-label", "Alerta " + (k + 1) + ": " + a.athlete + ", prioridad " + (a.priority_short || ""));
     b.onclick = () => { inst.index = k; render(inst); };
     b.onkeydown = (e) => {
       if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
