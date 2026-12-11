@@ -45,6 +45,7 @@ from modules.hoy_component import (
 )
 from modules.journey_component import render_athlete_journey
 from modules.ui_theme import brand_icon_src, brand_page_icon, inject_theme
+from modules.week_scope import NO_CLOSED_WEEK_NOTICE, OPEN_WEEK_COMPARISON_TEXT, default_week, is_closed_week
 from charts.athlete_charts import (
     chart_athlete_evolution as shared_chart_athlete_evolution,
     chart_group_position as shared_chart_group_position,
@@ -5201,7 +5202,7 @@ def _decision_week_context(decision_eval_source: str, decision_contexto: str) ->
 
 def _decision_selected_week(context: dict[str, object], value: object) -> pd.Timestamp | None:
     """La semana que muestra el selector "Semana": la elegida si sigue en las
-    opciones, si no la primera (lo mismo que hace el selectbox con index=0)."""
+    opciones, si no la por defecto del selector (la ultima semana cerrada)."""
     week_options = list(context["week_options"])
     if not week_options:
         return None
@@ -5212,7 +5213,7 @@ def _decision_selected_week(context: dict[str, object], value: object) -> pd.Tim
             candidate = None
         if candidate is not None and candidate in week_options:
             return candidate
-    return pd.Timestamp(week_options[0]).normalize()
+    return default_week(week_options)[0]
 
 
 def render_decision_panel(decision_eval_source: str):
@@ -5286,12 +5287,17 @@ def render_decision_panel(decision_eval_source: str):
     week_label_flags = decision_context["week_label_flags"]
 
     selected_week = None
+    # Por defecto, la ultima semana CERRADA (lunes-domingo ya terminada): la
+    # carga y las sesiones son sumas y una semana en curso contra una completa
+    # siempre "cae". La semana en curso se puede elegir igual, sin comparacion.
+    default_selected_week, has_closed_week = default_week(week_options)
+    default_week_index = week_options.index(default_selected_week) if default_selected_week in week_options else 0
     if week_options:
         with selector_week_col:
             selected_week = st.selectbox(
                 "Semana",
                 week_options,
-                index=0,
+                index=default_week_index,
                 format_func=lambda value: _format_week_label(
                     pd.Timestamp(value),
                     is_current_week=week_label_flags.get(pd.Timestamp(value).normalize(), False),
@@ -5300,6 +5306,8 @@ def render_decision_panel(decision_eval_source: str):
             )
     else:
         st.info("No hay resumenes semanales disponibles todavia.")
+    if week_options and not has_closed_week:
+        st.info(NO_CLOSED_WEEK_NOTICE)
     unprofiled_count = int(decision_context["unprofiled_count"])
     if unprofiled_count:
         st.caption(
@@ -5311,6 +5319,9 @@ def render_decision_panel(decision_eval_source: str):
     selected_week_is_current = (
         selected_week is not None and week_label_flags.get(pd.Timestamp(selected_week).normalize(), False)
     )
+    # Semana elegida todavia abierta: se muestran sus valores, nunca deltas ni
+    # estados contra la semana anterior (seria parcial contra completa).
+    selected_week_open = selected_week is not None and not is_closed_week(selected_week)
     reference_date = (
         app_today()
         if selected_week_is_current
@@ -5340,6 +5351,8 @@ def render_decision_panel(decision_eval_source: str):
             risk_df["delta_sRPE_text"] = risk_df["delta_sRPE"].map(
                 lambda value: f"{value:+.0f}" if pd.notna(value) else WEEKLY_NOT_COMPARABLE_TEXT
             )
+            if selected_week_open:
+                risk_df["delta_sRPE_text"] = OPEN_WEEK_COMPARISON_TEXT
             risk_df = risk_df.sort_values(["weekly_sRPE", "strain"], ascending=[False, False])
             report_state = _current_report_state_snapshot()
             columns = [
@@ -5383,7 +5396,7 @@ def render_decision_panel(decision_eval_source: str):
                 hoy_rows.append(item)
             _render_hoy_load_table(hoy_rows, columns)
             st.caption(ACWR_CONTEXT_HELP)
-            if (~risk_df["comparable"]).any():
+            if not selected_week_open and (~risk_df["comparable"]).any():
                 st.caption(
                     f"{WEEKLY_NOT_COMPARABLE_TEXT}: esta semana o la anterior tiene sesiones entrenadas sin sRPE "
                     "(más de un tercio), así que la diferencia mediría huecos de reporte, no carga."
@@ -5391,12 +5404,24 @@ def render_decision_panel(decision_eval_source: str):
             st.caption(RPE_COVERAGE_HELP)
 
     with st.expander("Registro de RPE y bienestar", expanded=False):
-        _render_registration_kpi(reference_date, allowed_athletes_decision, in_expander=True)
+        # Registro (28 dias), Perfiles y Evaluaciones pendientes no son
+        # semanales: van siempre a hoy, como el PDF, sea cual sea la semana.
+        _render_registration_kpi(app_today(), allowed_athletes_decision, in_expander=True)
 
     with st.expander("Variación semanal", expanded=False):
         render_subsection_header("Variación semanal", "carga de cada atleta contra la semana anterior", kicker="Bloque 2", in_expander=True)
         if current_load.empty:
             st.caption("Sin datos de sRPE para comparar contra la semana anterior.")
+        elif selected_week_open:
+            # Semana en curso: valores de la semana, sin barras contra la anterior
+            # ni delta promedio.
+            variation_df = compare_weekly_load(current_load, previous_load)
+            missing_count = int((pd.to_numeric(variation_df["missing_frac"], errors="coerce").fillna(0) > 0).sum())
+            avg_current = float(variation_df["weekly_sRPE"].mean()) if not variation_df.empty else 0.0
+            st.caption(f"{OPEN_WEEK_COMPARISON_TEXT}.")
+            c_var_1, c_var_2 = st.columns(2)
+            c_var_1.metric("Promedio sRPE equipo (reportado)", f"{avg_current:.0f}")
+            c_var_2.metric("Atletas con sesiones sin sRPE", f"{missing_count}")
         else:
             # Barras con la carga del modelo (reportada + sesiones sin sRPE
             # estimadas): con la carga reportada sola, una semana con huecos se
@@ -5464,13 +5489,23 @@ def render_decision_panel(decision_eval_source: str):
             _render_development_profile_counts(
                 decision_eval_source,
                 allowed_athletes=allowed_athletes_decision,
-                reference_date=reference_date,
+                reference_date=app_today(),
             )
 
     with st.expander("Distribución de volumen", expanded=False):
         render_subsection_header("Distribución de volumen", "volumen de la semana contra la historia de cada atleta, por patrón", kicker="Bloque 4", in_expander=True)
         if current_external.empty:
             st.caption("Sin datos de carga externa para la semana seleccionada.")
+        elif selected_week_open:
+            # Semana en curso: el volumen acumulado, sin z contra la historia.
+            volume_columns = [column for column in external_labels if column in current_external.columns]
+            volume_display = pd.DataFrame({"Atleta": current_external["Athlete"]})
+            for column in volume_columns:
+                volume_display[external_labels[column]] = pd.to_numeric(
+                    current_external[column], errors="coerce"
+                ).map(lambda value: f"{value:.0f}" if pd.notna(value) else "-")
+            st.caption(f"{OPEN_WEEK_COMPARISON_TEXT}. Volumen acumulado de la semana en curso.")
+            st.dataframe(volume_display, width='stretch', hide_index=True)
         else:
             heatmap_df, style_frame, volume_captions = cached_derived_call(
                 "decision_volume_distribution",
@@ -5488,6 +5523,20 @@ def render_decision_panel(decision_eval_source: str):
         render_subsection_header("Asistencia", "sesiones de la semana contra la semana anterior", kicker="Bloque 5", in_expander=True)
         if current_load.empty:
             st.caption("Sin datos de sesiones para la semana seleccionada.")
+        elif selected_week_open:
+            # Semana en curso: sesiones hasta hoy, sin estado ni delta contra la anterior.
+            open_attendance = current_load.sort_values(["sessions_count", "Athlete"], ascending=[True, True])
+            st.dataframe(
+                pd.DataFrame(
+                    {
+                        "Atleta": open_attendance["Athlete"],
+                        "Sesiones semana (en curso)": open_attendance["sessions_count"].astype(int),
+                        "Comparación": OPEN_WEEK_COMPARISON_TEXT,
+                    }
+                ),
+                width='stretch',
+                hide_index=True,
+            )
         else:
             attendance_df = current_load.merge(
                 previous_load[["Athlete", "sessions_count"]].rename(columns={"sessions_count": "sessions_prev"}),
@@ -5616,7 +5665,7 @@ def render_decision_panel(decision_eval_source: str):
                 _decision_pending_evaluations,
                 jump_df,
                 list(athletes_registry),
-                reference_date,
+                app_today(),
             )
             pending_styler = pending_display.style.apply(lambda series: _style_palette(series, status_palette), subset=["Prioridad"])
             st.dataframe(pending_styler, width='stretch', hide_index=True)
@@ -5709,12 +5758,15 @@ def _hoy_panel_payload(executive_alerts: list[dict[str, object]], eval_source: s
     legend = "sRPE semanal reportado: sin semanas cargadas."
     if selected_week is not None:
         is_current = bool(context["week_label_flags"].get(selected_week, False))
+        week_open = not is_closed_week(selected_week)
         previous_week = selected_week - pd.Timedelta(days=7)
         current_load = _decision_week_slice(context["weekly_load"], selected_week)
         previous_load = _decision_week_slice(context["weekly_load"], previous_week)
         week_text = _format_week_label(selected_week, is_current_week=is_current)
         legend = (
-            f"sRPE semanal reportado · barra fuerte: {week_text} · "
+            f"sRPE semanal reportado · {week_text} · {OPEN_WEEK_COMPARISON_TEXT}"
+            if week_open
+            else f"sRPE semanal reportado · barra fuerte: {week_text} · "
             f"barra clara: semana anterior ({_format_week_label(previous_week)})"
         )
         if not current_load.empty:
@@ -5722,13 +5774,17 @@ def _hoy_panel_payload(executive_alerts: list[dict[str, object]], eval_source: s
             risk_df = risk_df.sort_values(["weekly_sRPE", "strain"], ascending=[False, False])
             for _, row in risk_df.iterrows():
                 current = float(row["weekly_sRPE"])
-                previous = float(row["weekly_sRPE_prev"])
+                previous = None if week_open else float(row["weekly_sRPE_prev"])
                 rows.append({
                     "name": str(row["Athlete"]),
                     "cur": current,
                     "prev": previous,
                     "cur_text": f"{current:.0f}",
-                    "aria": f"{row['Athlete']}: {current:.0f} UA en {week_text}; {previous:.0f} UA la semana anterior.",
+                    "aria": (
+                        f"{row['Athlete']}: {current:.0f} UA en {week_text}."
+                        if previous is None
+                        else f"{row['Athlete']}: {current:.0f} UA en {week_text}; {previous:.0f} UA la semana anterior."
+                    ),
                 })
     return {
         "alerts": alerts,
