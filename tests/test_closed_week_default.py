@@ -160,7 +160,63 @@ class _AppCase(unittest.TestCase):
         self.assertFalse(self.at.exception, self.at.exception)
 
 
-class ThursdayDefaultTest(_AppCase):
+_CARD = re.compile(
+    r'<div class="th-eyebrow">([^<]+)</div><div class="th-card-value">([^<]*)</div><div class="th-card-detail">([^<]*)</div>'
+)
+
+
+class _ReferenceWeekChecks:
+    """Para jueves y lunes: tarjetas de Hoy y coherencia con el PDF profe."""
+
+    def _cards(self) -> dict[str, tuple[str, str]]:
+        grid = next(str(m.value) for m in self.at.markdown if 'class="th-card-grid"' in str(m.value))
+        return {html.unescape(t): (html.unescape(v), html.unescape(d)) for t, v, d in _CARD.findall(grid)}
+
+    def test_load_and_adherence_cards_show_the_closed_week(self):
+        """a) "Carga semanal" y "Adherencia" de Hoy: la semana cerrada, no la parcial."""
+        from modules.athlete_report import completed_sessions
+
+        cards = self._cards()
+        weekly_team = self.at.session_state["weekly_summaries"]["weekly_team"].copy()
+        weekly_team["week_start"] = pd.to_datetime(weekly_team["week_start"]).dt.normalize()
+        team_row = weekly_team.loc[weekly_team["week_start"].eq(CLOSED_WEEK)].iloc[-1]
+        load_value, load_detail = cards["Carga semanal"]
+        self.assertEqual(load_value, f"{float(team_row['team_sRPE_sum']):,.0f} UA")
+        self.assertTrue(load_detail.startswith("Semana 30/11 - 06/12 ·"), load_detail)
+
+        raw = self.at.session_state["raw_df"]
+        athletes = sorted(raw["Athlete"].dropna().astype(str).str.strip().unique())
+        closed_sessions = sum(
+            completed_sessions(raw, a, window_start=CLOSED_WEEK, window_end=CLOSED_WEEK + pd.Timedelta(days=6))
+            for a in athletes
+        )
+        _, adherence_detail = cards["Adherencia"]
+        self.assertIn(f"semana 30/11 - 06/12: {closed_sessions}", adherence_detail)
+        self.assertNotIn("esta semana", adherence_detail)
+
+    def test_dashboard_week_and_srpe_match_the_pdf(self):
+        """e) misma semana que analysis_scope "last_complete_week" del PDF y mismo sRPE."""
+        from modules import report_generator as rg
+
+        keys = ("jump_df", "rpe_df", "wellness_df", "completion_df", "raw_df", "maxes_df", "acwr_dict", "mono_dict",
+                "weekly_summaries", "athlete_profile_df", "rep_load_df")
+        state = {key: self.at.session_state[key] for key in keys if key in self.at.session_state}
+        dashboard_week = pd.Timestamp(self.at.selectbox(key="decision_week").value).normalize()
+        self.assertEqual(dashboard_week, CLOSED_WEEK)
+        table = _hoy_table(self.at)
+        checked = 0
+        for _, row in table.iterrows():
+            athlete = str(row["Atleta"]).split("  ")[0]
+            context = rg._build_professional_internal_load_context(dict(state), athlete)
+            with self.subTest(athlete=athlete):
+                self.assertEqual(context["analysis_scope"], "last_complete_week")
+                self.assertEqual(pd.Timestamp(context["analysis_week_start"]).normalize(), dashboard_week)
+                self.assertEqual(row["sRPE semana (reportado)"], f"{context['last_week_total']:.0f}")
+                checked += 1
+        self.assertGreater(checked, 0)
+
+
+class ThursdayDefaultTest(_ReferenceWeekChecks, _AppCase):
     """a) y e): jueves, semana en curso lun-jue y la anterior completa."""
 
     def test_selector_defaults_to_last_closed_week(self):
@@ -191,27 +247,6 @@ class ThursdayDefaultTest(_AppCase):
         self.assertIn("30/11 - 06/12", bars["legend"])
         self.assertNotIn(OPEN_WEEK_COMPARISON_TEXT, bars["legend"])
         self.assertTrue(all(row["prev"] is not None for row in bars["rows"]))
-
-    def test_dashboard_week_and_srpe_match_the_pdf(self):
-        """e) misma semana que analysis_scope "last_complete_week" del PDF y mismo sRPE."""
-        from modules import report_generator as rg
-
-        keys = ("jump_df", "rpe_df", "wellness_df", "completion_df", "raw_df", "maxes_df", "acwr_dict", "mono_dict",
-                "weekly_summaries", "athlete_profile_df", "rep_load_df")
-        state = {key: self.at.session_state[key] for key in keys if key in self.at.session_state}
-        dashboard_week = pd.Timestamp(self.at.selectbox(key="decision_week").value).normalize()
-        table = _hoy_table(self.at)
-        checked = 0
-        for _, row in table.iterrows():
-            athlete = str(row["Atleta"]).split("  ")[0]
-            context = rg._build_professional_internal_load_context(dict(state), athlete)
-            with self.subTest(athlete=athlete):
-                self.assertEqual(context["analysis_scope"], "last_complete_week")
-                self.assertEqual(pd.Timestamp(context["analysis_week_start"]).normalize(), dashboard_week)
-                self.assertEqual(row["sRPE semana (reportado)"], f"{context['last_week_total']:.0f}")
-                checked += 1
-        self.assertGreater(checked, 0)
-
 
 class ThursdayCurrentWeekSelectedTest(_AppCase):
     """b) eligiendo la semana en curso: valores sin comparacion."""
@@ -261,7 +296,7 @@ class ThursdayCurrentWeekSelectedTest(_AppCase):
         self.assertTrue(all(row["prev"] is None for row in bars["rows"]))
 
 
-class MondayTest(_AppCase):
+class MondayTest(_ReferenceWeekChecks, _AppCase):
     """c) lunes: la semana en curso tiene 1 dia."""
 
     NOW = MONDAY
@@ -273,6 +308,21 @@ class MondayTest(_AppCase):
         for alert in self._load_adherence_alerts():
             self.assertNotEqual(pd.Timestamp(alert["meta"]["week_start"]).normalize(), CURRENT_WEEK, alert["message"])
         self.assertFalse([a for a in self._load_adherence_alerts() if "07/12" in str(a["message"])])
+
+    def test_hoy_title_does_not_count_partial_week_alerts(self):
+        """c) el titulo cuenta las alertas ejecutivas, y ninguna de carga/adherencia es del parcial."""
+        from modules.alerts import select_executive_alerts
+        from modules.hoy_component import hoy_title
+
+        executive = select_executive_alerts(self.feeds[-1], limit=5)
+        for alert in executive:
+            if alert["category"] in ("load_risk", "adherence"):
+                self.assertEqual(pd.Timestamp(alert["meta"]["week_start"]).normalize(), CLOSED_WEEK, alert["message"])
+        hero = next(str(m.value) for m in self.at.markdown if 'class="module-header module-header--hero"' in str(m.value))
+        title = re.findall(r'class="module-title">([^<]+)<', hero)[0]
+        self.assertEqual(title, hoy_title(executive)[0])
+        # La adherencia baja real (semana cerrada) cuenta; la sesion de hoy sin completar no.
+        self.assertIn(LOW_ATHLETE, {a["athlete"] for a in executive if a["severity"] == "danger"})
 
 
 class NoClosedWeekTest(_AppCase):

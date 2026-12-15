@@ -2750,6 +2750,28 @@ def _full_history_weekly_load(rpe_df: pd.DataFrame | None) -> pd.DataFrame:
     return _normalize_weekly_frame(full_weekly.get("weekly_load", pd.DataFrame()))
 
 
+def _hoy_reference_week(weekly_summaries: dict | None) -> tuple[pd.Timestamp | None, bool]:
+    """Semana de referencia de Hoy: la ultima cerrada con datos (regla de week_scope).
+
+    Mismas semanas candidatas que el selector "Semana" con Contexto "Todos".
+    """
+    weeks: list[pd.Timestamp] = []
+    for key in ("weekly_load", "weekly_wellness", "weekly_external", "weekly_team"):
+        frame = (weekly_summaries or {}).get(key) if isinstance(weekly_summaries, dict) else None
+        if frame is not None and not frame.empty and "week_start" in frame.columns:
+            weeks.extend(pd.to_datetime(frame["week_start"], errors="coerce").dropna().dt.normalize().tolist())
+    return default_week(weeks)
+
+
+def _overview_week_row(df: pd.DataFrame | None, week_start: pd.Timestamp | None) -> pd.Series:
+    """Fila de `weekly_team` de la semana pedida (vacia si no esta)."""
+    result = _overview_weekly_frame(df)
+    if week_start is None or result.empty:
+        return pd.Series(dtype=object)
+    rows = result.loc[result["week_start"].eq(pd.Timestamp(week_start).normalize())]
+    return rows.tail(1).iloc[0] if not rows.empty else pd.Series(dtype=object)
+
+
 def _overview_current_week_slice(df: pd.DataFrame | None, today: pd.Timestamp | None = None) -> pd.DataFrame:
     result = _overview_weekly_frame(df)
     if result.empty:
@@ -2900,8 +2922,12 @@ ACWR_CONTEXT_HELP = (
 )
 
 
-def _overview_missing_srpe_count(weekly_summaries: dict | None, today: pd.Timestamp | None = None) -> int:
-    """Atletas con sesiones entrenadas sin sRPE en la semana actual (alerta de dato faltante)."""
+def _overview_missing_srpe_count(
+    weekly_summaries: dict | None, today: pd.Timestamp | None = None, *, week_start: object | None = None
+) -> int:
+    """Atletas con sesiones entrenadas sin sRPE en la semana de referencia (alerta de dato faltante).
+
+    Sin `week_start`, la semana actual (comportamiento anterior)."""
     weekly_load = (weekly_summaries or {}).get("weekly_load") if isinstance(weekly_summaries, dict) else None
     if weekly_load is None or weekly_load.empty or "sessions_missing" not in weekly_load.columns:
         return 0
@@ -2909,6 +2935,8 @@ def _overview_missing_srpe_count(weekly_summaries: dict | None, today: pd.Timest
     frame["week_start"] = pd.to_datetime(frame["week_start"], errors="coerce").dt.normalize()
     reference = pd.Timestamp(today or app_today()).normalize()
     current_week = reference - pd.Timedelta(days=reference.weekday())
+    if week_start is not None:
+        current_week = pd.Timestamp(week_start).normalize()
     week = frame[frame["week_start"] == current_week]
     if week.empty:
         week = frame[frame["week_start"] == frame["week_start"].max()]
@@ -2934,7 +2962,9 @@ def _overview_raw_history(raw_df: pd.DataFrame | None) -> pd.DataFrame | None:
     return raw_df
 
 
-def _overview_raw_sessions(raw_df: pd.DataFrame | None, today: pd.Timestamp | None = None) -> dict[str, object] | None:
+def _overview_raw_sessions(
+    raw_df: pd.DataFrame | None, today: pd.Timestamp | None = None, *, week_start: object | None = None
+) -> dict[str, object] | None:
     """Sesiones completadas segun raw (TeamBuildr), todo el equipo.
 
     Misma cuenta y ventana que el resumen del PDF profe (`completed_sessions`:
@@ -2951,7 +2981,11 @@ def _overview_raw_sessions(raw_df: pd.DataFrame | None, today: pd.Timestamp | No
     window_start = current_week - pd.Timedelta(weeks=SUMMARY_LOAD_WEEKS - 1)
     athletes = sorted(raw_df["Athlete"].dropna().astype(str).str.strip().unique())
     window = {a: completed_sessions(raw_df, a, window_start=window_start, window_end=today_ts) for a in athletes}
-    this_week = {a: completed_sessions(raw_df, a, window_start=current_week, window_end=today_ts) for a in athletes}
+    # Semana del detalle: la de referencia (por defecto la ultima cerrada,
+    # completa); sin `week_start`, la actual hasta hoy (comportamiento anterior).
+    detail_start = current_week if week_start is None else pd.Timestamp(week_start).normalize()
+    detail_end = min(detail_start + pd.Timedelta(days=6), today_ts)
+    this_week = {a: completed_sessions(raw_df, a, window_start=detail_start, window_end=detail_end) for a in athletes}
     date_col = next((c for c in ("Fecha_sesion", "Completed Date", "Date", "Assigned Date") if c in raw_df.columns), None)
     dates = pd.to_datetime(raw_df[date_col], errors="coerce").dt.normalize() if date_col else pd.Series(dtype="datetime64[ns]")
     dates = dates[dates <= today_ts].dropna()
@@ -2968,6 +3002,9 @@ def _overview_completion_snapshot(
     comp_df: pd.DataFrame | None,
     today: pd.Timestamp | None = None,
     raw_df: pd.DataFrame | None = None,
+    *,
+    week_start: object | None = None,
+    week_label: str | None = None,
 ) -> dict[str, object]:
     """Tarjeta "Adherencia" de Overview.
 
@@ -2984,12 +3021,13 @@ def _overview_completion_snapshot(
         if not undated.empty:
             export_result = calculate_completion_rate(undated)
             export_pct = float(export_result.value) if export_result.value is not None else None
-    sessions = _overview_raw_sessions(raw_df, today)
+    sessions = _overview_raw_sessions(raw_df, today, week_start=week_start)
     if sessions is not None:
         last = sessions["last_session"]
         detail = (
             f"Sesiones completadas en {sessions['weeks']} semanas (registro de TeamBuildr) · "
-            f"{sessions['athletes']} atleta(s) · esta semana: {sessions['this_week']}"
+            f"{sessions['athletes']} atleta(s) · "
+            + (f"semana {week_label}: {sessions['this_week']}" if week_label else f"esta semana: {sessions['this_week']}")
             + (f" · última sesión {pd.Timestamp(last):%d/%m}." if last is not None else ".")
         )
         if export_pct is not None:
@@ -5834,6 +5872,14 @@ def _render_hoy_signals(overview_eval_source: str, header_slot=None) -> dict[str
     weekly_wellness_current = _overview_current_week_slice(weekly_summaries.get("weekly_wellness"))
     weekly_team_current = _overview_current_week_slice(weekly_summaries.get("weekly_team"))
     current_team = weekly_team_current.tail(1).iloc[0] if not weekly_team_current.empty else pd.Series(dtype=object)
+    # "Carga semanal" y "Adherencia" usan la semana de referencia (la ultima
+    # cerrada; la misma que el selector "Semana" con Contexto "Todos").
+    # Wellness sigue en la semana actual: es un promedio, no una suma.
+    reference_week, reference_closed = _hoy_reference_week(weekly_summaries)
+    reference_label = (
+        _format_week_label(reference_week, is_current_week=not reference_closed) if reference_week is not None else None
+    )
+    reference_team = _overview_week_row(weekly_summaries.get("weekly_team"), reference_week)
     overview_alert_feed = build_alert_feed(
         quality_report=quality_report,
         weekly_summaries=weekly_summaries,
@@ -5864,7 +5910,7 @@ def _render_hoy_signals(overview_eval_source: str, header_slot=None) -> dict[str
     missing_sources = [label for label, ok in status_items if not ok]
 
     completion_signal = _overview_completion_snapshot(
-        cdf, raw_df=_overview_raw_history(raw_df_state)
+        cdf, raw_df=_overview_raw_history(raw_df_state), week_start=reference_week, week_label=reference_label
     )
     source_inventory_tone = "success" if loaded_sources >= 5 and not overview_data_quality_alerts else "warning" if loaded_sources >= 3 else "danger"
     source_inventory_detail = (
@@ -5880,12 +5926,14 @@ def _render_hoy_signals(overview_eval_source: str, header_slot=None) -> dict[str
     )
 
     # Sin semaforo de ACWR: lo que se marca son los huecos de registro.
-    missing_srpe_count = _overview_missing_srpe_count(st.session_state.get("weekly_summaries"))
-    active_athletes = _overview_number(current_team.get("athletes_active"))
-    weekly_srpe = _overview_number(current_team.get("team_sRPE_sum"), suffix=" UA")
+    missing_srpe_count = _overview_missing_srpe_count(
+        st.session_state.get("weekly_summaries"), week_start=reference_week
+    )
+    active_athletes = _overview_number(reference_team.get("athletes_active"))
+    weekly_srpe = _overview_number(reference_team.get("team_sRPE_sum"), suffix=" UA")
     load_tone = "warning" if missing_srpe_count else "success" if weekly_srpe != "Sin dato" else "neutral"
     load_detail = (
-        f"Semana actual · {active_athletes} atleta(s) activos · {missing_srpe_count} con sesiones sin sRPE."
+        f"Semana {reference_label} · {active_athletes} atleta(s) activos · {missing_srpe_count} con sesiones sin sRPE."
         if weekly_srpe != "Sin dato" else
         "Cargar RPE/sRPE para lectura semanal de carga."
     )
