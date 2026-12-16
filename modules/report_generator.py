@@ -1571,6 +1571,20 @@ def athlete_load_readout(state: dict[str, pd.DataFrame | None], athlete: str) ->
     }
 
 
+def professional_acwr_context_line(state: dict[str, pd.DataFrame | None], athlete: object) -> str:
+    """El ACWR como contexto en una frase: "ACWR al dd/mm: 1.12." o el motivo del bloqueo.
+
+    Lo mismo que muestra el dashboard (`professional_acwr_reading`, gate unico),
+    sin zona, sin rango y sin color (Lolli et al. 2019; Impellizzeri et al.
+    2020, 2021).
+    """
+    display = str(professional_acwr_reading(state, str(athlete))["display"]).strip()
+    if not display:
+        return ""
+    line = _acwr_labeled(display)
+    return line if line.endswith(".") else f"{line}."
+
+
 def _acwr_labeled(text: object) -> str:
     """"ACWR 1.14" o, si el texto ya lo nombra ("ACWR al 20/11: 1.14"), tal cual."""
     value = str(text or "").strip()
@@ -1864,14 +1878,9 @@ def _focus_metric_context(row: pd.Series, *, audience: str | None = None) -> dic
             # semanas anteriores (si la carga es evaluable).
             str(row.get(CLIENT_LOAD_PHRASE_COL) or "").strip()
             if audience == "cliente"
-            else _professional_visible_metric_text(
-                f"ACWR EWMA {_display_metric(acwr, digits=2)} en zona {zone}"
-            ).strip() if acwr is not None and zone else (
-                _professional_visible_metric_text(f"ACWR EWMA {_display_metric(acwr, digits=2)}").strip()
-                if acwr is not None else (
-                    _professional_visible_metric_text(f"zona {zone}").strip() if zone else ""
-                )
-            )
+            # ACWR como contexto: el valor, sin zona.
+            else _professional_visible_metric_text(f"ACWR EWMA {_display_metric(acwr, digits=2)}").strip()
+            if acwr is not None else ""
         ),
         "cmj": _focus_metric_phrase("CMJ", row.get("CMJ cm"), suffix=" cm"),
         "cmj_delta": _focus_metric_phrase("CMJ vs BL", row.get("CMJ vs BL %"), digits=1, suffix="%"),
@@ -1895,8 +1904,6 @@ def _current_focus_text(row: pd.Series, *, audience: str) -> str:
         if _has_text(context["load_phrase"]):
             if audience == "cliente":
                 return _professional_visible_metric_text(f"Sostener la continuidad ({context['load_phrase']})")
-            if acwr is not None and acwr < 0.8:
-                return _professional_visible_metric_text(f"Recuperar continuidad de carga con {context['load_phrase']}")
             return _professional_visible_metric_text(f"Operar con {context['load_phrase']}")
         return _professional_visible_metric_text("Completar evaluación")
 
@@ -2006,30 +2013,6 @@ def _objective_focuses_from_row(row: pd.Series, *, audience: str) -> list[str]:
                 "La señal de que funciona es volver a ver un salto más sólido y mejores sensaciones para entrenar.",
             ]
         return [_professional_visible_metric_text(line) for line in lines]
-    if acwr is not None and acwr > 1.5:
-        load_phrase = context["load_phrase"] or "la carga actual"
-        lines = [
-            f"La primera decisión es ordenar {load_phrase} antes de pedir más reactividad o potencia.",
-            f"La señal de que funciona es sostener mejor disponibilidad y que {load_phrase} salga de la zona alta.",
-        ]
-        if audience == "cliente":
-            lines = [
-                f"La prioridad es ordenar {load_phrase} antes de apretar más el entrenamiento.",
-                f"La señal de que funciona es sentirte mejor para entrenar y sostener {load_phrase} con más control.",
-            ]
-        return [_professional_visible_metric_text(line) for line in lines]
-    if acwr is not None and acwr < 0.8:
-        load_phrase = context["load_phrase"] or "la carga actual"
-        lines = [
-            f"La prioridad es recuperar continuidad de estímulo con {load_phrase} antes de progresar hacia más reactividad.",
-            f"La señal de que funciona es que {load_phrase} salga de subcarga y aparezca una lectura más estable del perfil.",
-        ]
-        if audience == "cliente":
-            lines = [
-                f"La prioridad es recuperar continuidad con {load_phrase}.",
-                "La señal de que funciona es sostener mejor el entrenamiento y salir de una carga demasiado baja.",
-            ]
-        return [_professional_visible_metric_text(line) for line in lines]
 
     named_metrics = [metric for metric in (context["dri"], context["eur"], context["cmj"], context["imtp"]) if _has_text(metric)]
     primary_metric = named_metrics[0] if named_metrics else focus
@@ -2060,10 +2043,6 @@ def _technical_planning_focuses(row: pd.Series, completion_value: float | None) 
         focuses.append("Controlar fatiga reciente y repetir control corto de CMJ antes de progresar volumen reactivo.")
     elif cmj_delta is not None and cmj_delta >= 5:
         focuses.append("La salida vertical acompaña; se puede sostener o transferir sin abrir demasiados frentes.")
-    if acwr is not None and acwr > 1.5:
-        focuses.append("Reducir densidad o exposición del próximo microciclo para salir de zona alta.")
-    elif acwr is not None and acwr < 0.8:
-        focuses.append("Subir continuidad de estímulo para salir de subcarga y ganar lectura más estable.")
     if monotony is not None and monotony > 2.0:
         focuses.append("Aumentar variabilidad semanal para bajar monotonía antes de seguir acumulando strain.")
     if wellness is not None and wellness < 15:
@@ -2672,7 +2651,8 @@ def build_report_sheets(
             for athlete, athlete_df in acwr_dict.items():
                 if effective_athlete != "Todos" and athlete != effective_athlete:
                     continue
-                tmp = athlete_df.copy()
+                # ACWR como contexto: el anexo no exporta la zona ni su color.
+                tmp = athlete_df.drop(columns=["Zona", "Zona_Color"], errors="ignore").copy()
                 tmp["Athlete"] = athlete
                 acwr_rows.append(tmp)
             if acwr_rows:
@@ -2835,7 +2815,7 @@ def _prepare_export_frame(sheet_name: str, df: pd.DataFrame) -> pd.DataFrame:
     if sheet_name == "ACWR_sRPE":
         result = _preferred_columns(
             result,
-            ["Athlete", "Date", "sRPE_diario", "Aguda_7d", "Cronica_28d", "ACWR", "EWMA_Aguda", "EWMA_Cronica", "ACWR_EWMA", "Zona"],
+            ["Athlete", "Date", "sRPE_diario", "Aguda_7d", "Cronica_28d", "ACWR", "EWMA_Aguda", "EWMA_Cronica", "ACWR_EWMA"],
         )
         return _sort_export_frame(result, ["Athlete", "Date"], [True, False])
     if sheet_name == "Monotonia_Strain":
@@ -3573,12 +3553,6 @@ def _strengths_from_row(row: pd.Series, *, audience: str) -> list[str]:
             if audience != "profe" else
             "El CMJ se sostiene o mejora respecto al baseline inicial."
         )
-    if acwr is not None and 0.8 <= acwr <= 1.3:
-        strengths.append(
-            "La carga reciente está en una zona útil para seguir construyendo."
-            if audience != "profe" else
-            "La relación agudo-crónica está dentro de una zona operativa útil."
-        )
     if wellness is not None and wellness >= 15:
         strengths.append(
             "La recuperación percibida acompaña bien el bloque actual."
@@ -3611,18 +3585,6 @@ def _gaps_from_row(row: pd.Series, *, audience: str) -> list[str]:
             "Tu salto vertical cayo frente a tu baseline inicial; conviene recuperar calidad."
             if audience != "profe" else
             "El CMJ cae respecto al baseline inicial; conviene revisar fatiga reciente y exposicion."
-        )
-    if acwr is not None and acwr > 1.5:
-        gaps.append(
-            "La carga reciente viene alta y puede pedir una semana más controlada."
-            if audience != "profe" else
-            "El ACWR EWMA queda alto y sugiere controlar densidad y exposición semanal."
-        )
-    elif acwr is not None and acwr < 0.8:
-        gaps.append(
-            "La carga reciente quedó baja; puede faltar continuidad de estímulo."
-            if audience != "profe" else
-            "El ACWR EWMA cae en subcarga; conviene revisar continuidad y volumen útil."
         )
     if monotony is not None and monotony > 2.0:
         gaps.append(
@@ -3667,12 +3629,6 @@ def _next_steps_from_row(row: pd.Series, *, audience: str) -> list[str]:
             "Bajar fatiga y recuperar calidad de salto en la próxima ventana."
             if audience != "cliente" else
             "Buscar que el salto vuelva a acercarse a tu mejor referencia reciente."
-        )
-    if acwr is not None and acwr > 1.5:
-        steps.append(
-            "Regular la densidad de trabajo del próximo microciclo."
-            if audience != "cliente" else
-            "Ordenar la carga de la semana para que el cuerpo la tolere mejor."
         )
     if monotony is not None and monotony > 2.0:
         steps.append(
@@ -4488,7 +4444,7 @@ def _build_snapshot_pages(summary_df: pd.DataFrame) -> list[str]:
 
     display_df = summary_df.copy().fillna("-")
     keep_cols = [
-        col for col in ["Atleta", "ACWR EWMA", "Zona", "Wellness 3d", "CMJ cm", "DRI", "IMTP N", "Perfil NM"]
+        col for col in ["Atleta", "ACWR EWMA", "Wellness 3d", "CMJ cm", "DRI", "IMTP N", "Perfil NM"]
         if col in display_df.columns
     ]
     display_df = display_df[keep_cols]
@@ -4505,7 +4461,8 @@ def _build_snapshot_pages(summary_df: pd.DataFrame) -> list[str]:
     rows_per_page = 14
     pages: list[str] = []
     columns = display_df.columns.tolist()
-    widths = [122, 52, 58, 56, 44, 44, 56, 67][: len(columns)]
+    width_by_column = {"Atleta": 122, "ACWR EWMA": 52, "Wellness": 56, "CMJ": 44, "DRI": 44, "IMTP": 56, "Perfil NM": 67}
+    widths = [width_by_column.get(col, 56) for col in columns]
 
     for start in range(0, len(display_df), rows_per_page):
         chunk = display_df.iloc[start:start + rows_per_page]
@@ -4532,7 +4489,7 @@ def _build_snapshot_pages(summary_df: pd.DataFrame) -> list[str]:
                 _pdf_rect(commands, current_x, current_y, width, row_h, fill)
                 _pdf_stroke_rect(commands, current_x, current_y, width, row_h, color="#D8DEE4", width=0.8)
                 raw_value = _snapshot_value(col, row.get(col, "-"))
-                text_color = _zone_color(raw_value) if col == "Zona" else "#221F20"
+                text_color = "#221F20"
                 wrap_width = max(8, int(width / 5.8))
                 if col in {"Atleta", "Perfil NM"}:
                     wrap_width = max(10, int(width / 6.4))
@@ -4706,12 +4663,10 @@ def generate_module_insights(
 
         load_notes: list[str] = []
         if acwr is not None:
-            if acwr > 1.5:
-                load_notes.append("Bajar carga aguda y revisar tolerancia de la semana.")
-            elif acwr < 0.8:
-                load_notes.append("Verificar si la subcarga es planificada o si falta estímulo.")
-            else:
-                load_notes.append("La relación agudo-crónica se mantiene en una zona de trabajo útil.")
+            # El ACWR como contexto (valor con fecha), sin zona ni prescripcion.
+            acwr_line = professional_acwr_context_line(state, effective_athlete)
+            if acwr_line:
+                load_notes.append(acwr_line)
         if monotony is not None and monotony > 2.0:
             load_notes.append("Aumentar variabilidad del microciclo para reducir monotonía.")
         if wellness is not None and wellness < 15:
@@ -4772,16 +4727,13 @@ def generate_module_insights(
             "focuses": list(dict.fromkeys(load_notes + eval_focus))[:3] or ["Seguir acumulando historial para una lectura individual más precisa."],
         }
     else:
-        zone_counts = summary_df["Zona"].value_counts().to_dict() if "Zona" in summary_df.columns else {}
         profile_counts = summary_df["Perfil NM"].value_counts().to_dict() if "Perfil NM" in summary_df.columns else {}
-        zone_text = ", ".join(f"{key}: {value}" for key, value in zone_counts.items()) if zone_counts else "sin zonas de carga disponibles"
         profile_text = ", ".join(f"{key}: {value}" for key, value in profile_counts.items()) if profile_counts else "sin perfiles neuromusculares disponibles"
 
         insights["load"] = {
             "title": "Lectura de carga",
-            "summary": f"Distribución actual del equipo: {zone_text}.",
+            "summary": "ACWR EWMA de cada atleta como contexto de la carga reciente frente a la habitual; no define zonas de riesgo.",
             "focuses": [
-                "Revisar atletas en alto riesgo o precaución antes del siguiente microciclo." if any(key in zone_counts for key in ["Alto riesgo", "Precaucion", "Precaución"]) else "La distribución de carga no muestra acumulación marcada de riesgo.",
                 "Monitorear la monotonía de quienes concentran más strain semanal.",
             ],
         }
@@ -4891,7 +4843,7 @@ def _audience_dashboard_cards(
             cards.append(("Evaluación reciente", "Pendiente", "#708C9F"))
 
         if load_available:
-            cards.append(("ACWR EWMA", _display_metric(focus_row.get("ACWR EWMA"), digits=2), _zone_color(focus_row.get("Zona"))))
+            cards.append(("ACWR EWMA", _display_metric(focus_row.get("ACWR EWMA"), digits=2), "#5A595B"))
         if wellness_available:
             cards.append((WELLNESS_RECENT_LABEL, _display_metric(focus_row.get("Wellness 3d"), digits=1), "#2F6B52"))
         if completion_value is not None:
@@ -4900,11 +4852,7 @@ def _audience_dashboard_cards(
         return cards[:6]
 
     if audience == "cliente":
-        if load_available and _has_text(focus_row.get("Zona")):
-            cards.append(("Estado actual", _display_zone(focus_row.get("Zona")), _zone_color(focus_row.get("Zona"))))
-        else:
-            cards.append(("Estado actual", "En seguimiento", "#708C9F"))
-
+        # Sin tarjeta "Estado actual": su unico contenido era la zona del ACWR.
         if eval_available and _coerce_float(focus_row.get("CMJ cm")) is not None:
             cards.append(("Salto vertical", _display_metric(focus_row.get("CMJ cm"), digits=1, suffix=" cm"), "#0D3C5E"))
         if eval_available and _coerce_float(focus_row.get("CMJ vs BL %")) is not None:
@@ -4922,9 +4870,8 @@ def _audience_dashboard_cards(
         return cards[:6]
 
     if load_available and _coerce_float(focus_row.get("ACWR EWMA")) is not None:
-        cards.append(("ACWR EWMA", _display_metric(focus_row.get("ACWR EWMA"), digits=2), _zone_color(focus_row.get("Zona"))))
-    if load_available and _has_text(focus_row.get("Zona")):
-        cards.append(("Zona de carga", _display_zone(focus_row.get("Zona")), "#708C9F"))
+        # ACWR como contexto: color neutro y sin tarjeta "Zona de carga".
+        cards.append(("ACWR EWMA", _display_metric(focus_row.get("ACWR EWMA"), digits=2), "#5A595B"))
     if wellness_available:
         cards.append((WELLNESS_RECENT_LABEL, _display_metric(focus_row.get("Wellness 3d"), digits=1), "#2F6B52"))
     if _coerce_float(focus_row.get("Monotonia")) is not None:
@@ -4953,8 +4900,7 @@ def _audience_metric_rows(
     rows: list[tuple[str, str]] = []
 
     if audience == "cliente":
-        if load_available and _has_text(focus_row.get("Zona")):
-            rows.append(("Cómo venís hoy", _display_zone(focus_row.get("Zona"))))
+        # Sin fila "Cómo venís hoy": su unico contenido era la zona del ACWR.
         if eval_available and _coerce_float(focus_row.get("CMJ vs BL %")) is not None:
             rows.append(("Cambio vs baseline inicial", _display_metric(focus_row.get("CMJ vs BL %"), digits=1, suffix="%")))
         elif not eval_available:
@@ -5043,7 +4989,7 @@ def _audience_blocks(
         integrated_focuses = _compact_lines(
             [
                 f"Perfil actual: {_profile_text(row)}." if _has_text(row.get("Perfil NM")) else None,
-                f"ACWR EWMA {_display_metric(row.get('ACWR EWMA'), digits=2)} en zona {_display_zone(row.get('Zona'))}." if load_available and _coerce_float(row.get("ACWR EWMA")) is not None else None,
+                professional_acwr_context_line(state, report_athlete) if load_available and _coerce_float(row.get("ACWR EWMA")) is not None else None,
                 f"CMJ {_display_metric(row.get('CMJ cm'), digits=1, suffix=' cm')} y DRI {_display_metric(row.get('DRI'), digits=2)}." if eval_available and _coerce_float(row.get("CMJ cm")) is not None and _coerce_float(row.get("DRI")) is not None else None,
                 f"IMTP {_display_metric(row.get('IMTP N'), digits=0, suffix=' N')}." if eval_available and _coerce_float(row.get("IMTP N")) is not None else None,
             ]
@@ -5094,13 +5040,8 @@ def _audience_blocks(
     if audience == "cliente":
         objective_focuses = _objective_focuses_from_row(row, audience="cliente")
         if eval_available:
-            zone_text = (
-                f" y tu estado general se lee como {_display_zone(row.get('Zona'))}"
-                if load_available and _has_text(row.get("Zona")) else
-                ""
-            )
             progress_summary = (
-                f"Tomamos como referencia tu baseline inicial. Hoy el cambio visible es {_display_metric(row.get('CMJ vs BL %'), digits=1, suffix='%')}{zone_text}."
+                f"Tomamos como referencia tu baseline inicial. Hoy el cambio visible es {_display_metric(row.get('CMJ vs BL %'), digits=1, suffix='%')}."
                 if _coerce_float(row.get("CMJ vs BL %")) is not None else
                 "Ya contamos con una evaluación reciente para ubicar mejor tu punto actual y seguir el proceso con más claridad."
             )
@@ -5109,7 +5050,6 @@ def _audience_blocks(
 
         current_focuses = _compact_lines(
             [
-                f"Estado actual: {_display_zone(row.get('Zona'))}." if load_available and _has_text(row.get("Zona")) else None,
                 f"{WELLNESS_RECENT_CLIENT_LABEL}: {_display_metric(row.get('Wellness 3d'), digits=1)}." if wellness_available else None,
                 f"Constancia reciente: {completion_display_text(completion_value)}." if completion_value is not None else None,
                 f"Salto vertical actual: {_display_metric(row.get('CMJ cm'), digits=1, suffix=' cm')}." if eval_available and _coerce_float(row.get("CMJ cm")) is not None else None,
@@ -5161,7 +5101,7 @@ def _audience_blocks(
         )
         profile_focuses = _compact_lines(
             [
-                f"ACWR EWMA actual: {_display_metric(row.get('ACWR EWMA'), digits=2)} en zona {_display_zone(row.get('Zona'))}." if load_available and _coerce_float(row.get("ACWR EWMA")) is not None else None,
+                professional_acwr_context_line(state, report_athlete) if load_available and _coerce_float(row.get("ACWR EWMA")) is not None else None,
                 f"{WELLNESS_RECENT_LABEL}: {_display_metric(row.get('Wellness 3d'), digits=1)}." if wellness_available else None,
                 f"Cambio frente al baseline inicial: {_display_metric(row.get('CMJ vs BL %'), digits=1, suffix='%')}." if _coerce_float(row.get("CMJ vs BL %")) is not None else None,
             ]
@@ -5177,7 +5117,7 @@ def _audience_blocks(
             "summary": "Todavía no hay una evaluación reciente cargada; por ahora la lectura se apoya en carga, bienestar y adherencia.",
             "focuses": _compact_lines(
                 [
-                    f"Estado de carga: {_display_zone(row.get('Zona'))}." if load_available and _has_text(row.get("Zona")) else None,
+                    professional_acwr_context_line(state, report_athlete) if load_available and _coerce_float(row.get("ACWR EWMA")) is not None else None,
                     f"{WELLNESS_RECENT_LABEL}: {_display_metric(row.get('Wellness 3d'), digits=1)}." if wellness_available else None,
                     f"Adherencia promedio: {completion_display_text(completion_value)}." if completion_value is not None else None,
                 ]
@@ -9296,12 +9236,8 @@ def _build_professional_load_tolerance_payload(
             risk_line = "Faltan datos para valorar la tolerancia de carga."
         elif not load_evaluable:
             risk_line = _not_evaluable_text(load_eval_detail, load_eval_code)
-        elif acwr_value is not None and acwr_value > 1.5:
-            risk_line = "La carga reciente luce alta y con riesgo de acumulación; revisar densidad, calendario y tolerancia."
         elif monotony_value is not None and monotony_value > 2.0:
             risk_line = "La carga reciente parece homogénea y con riesgo de acumulación por monotonía."
-        elif acwr_value is not None and acwr_value < 0.8:
-            risk_line = "La carga reciente luce baja/subdosificada respecto a la carga crónica."
         elif weekly_change_pct is not None and weekly_change_pct > 10:
             risk_line = "La carga reciente está en ascenso y conviene corroborar su tolerancia con wellness y disponibilidad."
         elif any(value is not None for value in (acwr_value, monotony_value, strain_value)):
@@ -14053,7 +13989,7 @@ def _generate_visual_report_pdf_reportlab(
         if summary_df.empty:
             return None
         display_df = summary_df.copy().fillna("-")
-        keep_cols = [col for col in ["Atleta", "ACWR EWMA", "Zona", "Wellness 3d", "CMJ cm", "DRI", "IMTP N", "Perfil NM"] if col in display_df.columns]
+        keep_cols = [col for col in ["Atleta", "ACWR EWMA", "Wellness 3d", "CMJ cm", "DRI", "IMTP N", "Perfil NM"] if col in display_df.columns]
         if not keep_cols:
             return None
         display_df = display_df[keep_cols]
