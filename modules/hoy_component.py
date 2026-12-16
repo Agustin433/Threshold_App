@@ -169,9 +169,13 @@ function render(inst) {
     li.setAttribute("aria-label", row.aria);
     const name = el("span", "hp-row-name", row.name); name.title = row.name;
     const track = el("span", "hp-track"); track.setAttribute("aria-hidden", "true");
-    const prev = el("span", "hp-prev"); prev.style.width = (100 * (row.prev || 0) / max) + "%";
     const cur = el("span", "hp-cur"); cur.style.width = (100 * (row.cur || 0) / max) + "%";
-    track.append(prev, cur);
+    // Semana en curso: sin barra de la semana anterior (prev viene null).
+    if (row.prev != null) {
+      const prev = el("span", "hp-prev"); prev.style.width = (100 * row.prev / max) + "%";
+      track.append(prev);
+    }
+    track.append(cur);
     li.append(name, track, el("span", "hp-val", row.cur_text));
     list.appendChild(li);
   });

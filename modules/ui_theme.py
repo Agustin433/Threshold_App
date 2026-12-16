@@ -348,6 +348,9 @@ table.hoy-load th {{
   font-family: var(--th-mono); font-size: 0.72rem; font-weight: 500; letter-spacing: 0.04em;
   color: var(--th-ink-2); border-bottom: 2px solid var(--th-navy-800);
 }}
+/* Fecha de la medida en el encabezado ("ACWR EWMA (contexto), al 06/12"):
+   va en data-asof para que el texto del <th> no cambie. */
+table.hoy-load th[data-asof]::after {{ content: ", " attr(data-asof); }}
 table.hoy-load td {{ padding: 0.5rem 0.6rem; border-bottom: 1px solid var(--th-border); vertical-align: top; overflow-wrap: anywhere; }}
 table.hoy-load td:not(:first-child) {{ font-family: var(--th-mono); font-size: 0.82rem; }}
 table.hoy-load td.span {{ font-family: var(--th-sans); color: var(--th-ink-2); background: var(--th-sunken); }}

@@ -7,6 +7,7 @@ from typing import Iterable
 
 import pandas as pd
 from modules.app_clock import app_today
+from modules.week_scope import last_closed_week_start, week_start_of
 
 from modules.jump_analysis import compute_baseline_delta, compute_swc_delta
 from modules.metrics import calculate_completion_rate
@@ -103,16 +104,15 @@ def _week_slice(
         selected_week = pd.Timestamp(week_start).normalize()
         return result[result["week_start"].eq(selected_week)].copy(), selected_week
 
-    if "is_current_week" in result.columns:
-        current = result[result["is_current_week"].fillna(False)]
-        if not current.empty:
-            selected_week = None
-            if "week_start" in current.columns and current["week_start"].notna().any():
-                selected_week = pd.Timestamp(current["week_start"].dropna().max()).normalize()
-            return current.copy(), selected_week
-
+    # Sin semana pedida: la ultima semana CERRADA con datos (lunes-domingo ya
+    # terminada a `reference_date`). La semana en curso es una suma parcial y
+    # contra una semana completa siempre "cae" (calendario, no fisiologia).
+    # Si no hay ninguna cerrada, no hay alerta semanal: nunca sale de un parcial.
     if "week_start" in result.columns and result["week_start"].notna().any():
-        selected_week = pd.Timestamp(result["week_start"].dropna().max()).normalize()
+        closed = result[result["week_start"].le(last_closed_week_start(reference_date))]
+        if closed.empty or not closed["week_start"].notna().any():
+            return closed.iloc[0:0].copy(), None
+        selected_week = pd.Timestamp(closed["week_start"].dropna().max()).normalize()
         return result[result["week_start"].eq(selected_week)].copy(), selected_week
 
     return result.tail(1).copy(), _week_start_for(reference_date)
@@ -330,10 +330,17 @@ def _adherence_alerts(
     if result.empty:
         return []
 
-    selected_week = pd.Timestamp(week_start).normalize() if week_start is not None else _week_start_for(reference_date)
+    if week_start is not None:
+        selected_week = pd.Timestamp(week_start).normalize()
+    else:
+        # Sin semana pedida: la ultima semana CERRADA con registros (nunca la
+        # semana en curso, que es un parcial).
+        closed_end = last_closed_week_start(reference_date) + pd.Timedelta(days=6)
+        closed_dates = result.loc[result["Date"].le(closed_end), "Date"]
+        if closed_dates.empty:
+            return []
+        selected_week = week_start_of(closed_dates.max())
     week_end = selected_week + pd.Timedelta(days=6)
-    if week_start is None:
-        week_end = min(week_end, reference_date)
     window = result[result["Date"].between(selected_week, week_end)].copy()
     if window.empty:
         return []

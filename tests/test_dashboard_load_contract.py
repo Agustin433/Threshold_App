@@ -363,6 +363,10 @@ class DashboardLoadContractTest(_GenericChecks, _ContractCase):
 
     def test_hoy_weekly_block_current_week(self) -> None:
         self._view("Hoy")
+        # El selector arranca en la ultima semana cerrada: se elige la en curso.
+        box = self.at.selectbox(key="decision_week")
+        box.select_index(next(i for i, label in enumerate(box.options) if "en curso" in str(label))).run()
+        self.assertFalse(self.at.exception, self.at.exception)
         table = _hoy_table(self.at)
         for athlete in (COHORT, LOW):  # Mateo no entreno esta semana: no tiene fila.
             with self.subTest(athlete=athlete):
