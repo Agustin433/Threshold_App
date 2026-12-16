@@ -5393,11 +5393,21 @@ def render_decision_panel(decision_eval_source: str):
                 risk_df["delta_sRPE_text"] = OPEN_WEEK_COMPARISON_TEXT
             risk_df = risk_df.sort_values(["weekly_sRPE", "strain"], ascending=[False, False])
             report_state = _current_report_state_snapshot()
+            # Medidas DIARIAS de contexto (ACWR EWMA y la lectura de carga del
+            # PDF): a hoy en la semana en curso y en la semana por defecto (la de
+            # referencia); en cualquier otra semana cerrada elegida a mano, al
+            # domingo de esa semana y sin lectura (como antes). No son sumas
+            # semanales: no tienen sesgo de semana parcial. Monotonia y strain
+            # siguen siendo de la semana elegida.
+            daily_measures_today = selected_week is not None and (
+                selected_week_is_current or selected_week == default_selected_week
+            )
+            acwr_reference_date = app_today() if daily_measures_today else reference_date
             columns = [
                 "Atleta", "sRPE semana (reportado)", "Delta sRPE", "Sesiones sin sRPE",
                 HOY_LOAD_SPAN_COLUMN, "Monotonía", "Strain",
             ]
-            if selected_week_is_current:
+            if daily_measures_today:
                 columns.append(HOY_LOAD_READING_COLUMN)
             hoy_rows: list[dict[str, object]] = []
             for _, row in risk_df.iterrows():
@@ -5407,8 +5417,8 @@ def render_decision_panel(decision_eval_source: str):
                 monotony_text, strain_text = week_monotony_strain(
                     report_state, name, selected_week, row.get("sessions_count")
                 )
-                # Semana cerrada: el ACWR a esa fecha, sin proyecciones.
-                acwr = _acwr_reading_for(name, reference_date, present=selected_week_is_current)
+                # Semana cerrada elegida a mano: el ACWR a esa fecha, sin proyecciones.
+                acwr = _acwr_reading_for(name, acwr_reference_date, present=daily_measures_today)
                 item: dict[str, object] = {
                     "Atleta": f"{name}  🔶 RTP" if name in rtp_athletes else name,
                     "sRPE semana (reportado)": f"{row['weekly_sRPE']:.0f}",
@@ -5419,12 +5429,15 @@ def render_decision_panel(decision_eval_source: str):
                     "Strain": strain_text,
                     "_span": None,
                 }
-                if selected_week_is_current:
+                if daily_measures_today:
                     # La misma linea de carga que el ejecutivo del PDF profe.
                     readout = _load_readout_for(name)
                     item[HOY_LOAD_READING_COLUMN] = readout["load_line"] or "—"
-                    if acwr["gated"] or readout["block"].code:
+                    weekly_values_shown = _is_number_text(monotony_text) or _is_number_text(strain_text)
+                    if (acwr["gated"] or readout["block"].code) and (selected_week_is_current or not weekly_values_shown):
                         # Bloqueado: el motivo una sola vez (la linea "Carga:" del PDF).
+                        # En la semana de referencia (cerrada) solo si no hay monotonia
+                        # ni strain con numero: el mensaje unico no debe taparlos.
                         item["_span"] = readout["load_line"] or acwr["display"]
                 elif acwr["gated"] and not _is_number_text(monotony_text) and not _is_number_text(strain_text):
                     message = str(acwr["text"])
@@ -5433,6 +5446,11 @@ def render_decision_panel(decision_eval_source: str):
                     item["_span"] = message
                 hoy_rows.append(item)
             _render_hoy_load_table(hoy_rows, columns)
+            st.caption(
+                f"ACWR EWMA al {acwr_reference_date:%d/%m}"
+                + (" (hoy)" if daily_measures_today else " (domingo de la semana elegida)")
+                + f" · monotonía y strain de la semana {_format_week_label(selected_week, is_current_week=selected_week_is_current)}."
+            )
             st.caption(ACWR_CONTEXT_HELP)
             if not selected_week_open and (~risk_df["comparable"]).any():
                 st.caption(
@@ -5596,7 +5614,7 @@ def render_decision_panel(decision_eval_source: str):
             attendance_display = pd.DataFrame(
                 {
                     "Atleta": attendance_df["Athlete"],
-                    "Sesiones semana actual": attendance_df["sessions_count"].astype(int),
+                    "Sesiones semana": attendance_df["sessions_count"].astype(int),
                     "Sesiones semana anterior": attendance_df["sessions_prev"].astype(int),
                     "Delta sesiones": attendance_df["delta_sessions"].map(lambda value: f"{int(value):+d}"),
                     "Estado": attendance_df["Estado"],
