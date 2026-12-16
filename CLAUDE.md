@@ -20,9 +20,11 @@ PDF atleta tienen que decir lo mismo que el dashboard.
 
 ## Dónde vive cada regla (no duplicarla en otro lado)
 - Semana de referencia (última semana cerrada): modules/week_scope.py.
-- Cobertura de RPE: modules/rpe_coverage.py (una sola función).
+- Cobertura de RPE: modules/rpe_coverage.py es la única fuente de la medida
+  (no recalcularla en otro módulo; no significa fusionar sus funciones).
 - ACWR EWMA: un solo gate (professional_acwr_reading); solo contexto, sin
-  zonas ni semáforo.
+  zonas ni semáforo. (pendiente: el PDF todavía muestra zonas; ver el PR que
+  las quita)
 - Lectura de carga del PDF por atleta: athlete_load_readout
   (report_generator), cacheada en app._load_readouts_for.
 - Caché de derivados: modules/derived_cache.py. La firma incluye contenido de
