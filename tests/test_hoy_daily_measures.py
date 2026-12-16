@@ -44,6 +44,14 @@ SNAPSHOT_KEYS = (
 )
 
 
+def row_monotony(case, name: str) -> str:
+    """Texto de monotonia de la semana de referencia (el del anexo del PDF)."""
+    weekly = case.at.session_state["weekly_summaries"]["weekly_load"].copy()
+    weekly["week_start"] = pd.to_datetime(weekly["week_start"]).dt.normalize()
+    sessions = weekly.loc[weekly["week_start"].eq(CLOSED_WEEK) & weekly["Athlete"].eq(name), "sessions_count"]
+    return rg.week_monotony_strain(case._state(), name, CLOSED_WEEK, sessions.iloc[0] if len(sessions) else None)[0]
+
+
 def _span(row: pd.Series) -> str | None:
     """Mensaje unico de una fila bloqueada (el parser deja NaN si no hay)."""
     value = row["_span"]
@@ -122,7 +130,12 @@ class _DailyMeasuresCase(unittest.TestCase):
                 if _span(row):
                     # Fila bloqueada: un solo mensaje (la linea "Carga:"), como en main.
                     # En la semana de referencia solo si monotonia y strain no tienen numero.
-                    self.assertEqual(_span(row), load_line or acwr["display"])
+                    if current_week:
+                        self.assertEqual(_span(row), load_line or acwr["display"])
+                    else:
+                        # Semana cerrada: la linea "Carga:" y el motivo de su monotonia.
+                        self.assertTrue(_span(row).startswith(load_line or acwr["display"]), _span(row))
+                        self.assertIn(row_monotony(self, name), _span(row))
                     if not current_week:
                         self.assertTrue(acwr["gated"] or rg.athlete_load_readout(dict(state), name)["block"].code)
                 else:

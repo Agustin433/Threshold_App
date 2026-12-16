@@ -5437,8 +5437,16 @@ def render_decision_panel(decision_eval_source: str):
                     if (acwr["gated"] or readout["block"].code) and (selected_week_is_current or not weekly_values_shown):
                         # Bloqueado: el motivo una sola vez (la linea "Carga:" del PDF).
                         # En la semana de referencia (cerrada) solo si no hay monotonia
-                        # ni strain con numero: el mensaje unico no debe taparlos.
-                        item["_span"] = readout["load_line"] or acwr["display"]
+                        # ni strain con numero: el mensaje unico no debe taparlos. Y su
+                        # motivo de semana va en el mensaje, como en las semanas cerradas.
+                        message = str(readout["load_line"] or acwr["display"])
+                        if (
+                            not selected_week_is_current
+                            and monotony_text not in (message, MONOTONY_OPEN_WEEK_TEXT)
+                            and monotony_text not in message
+                        ):
+                            message += f" · Monotonía y strain: {monotony_text}"
+                        item["_span"] = message
                 elif acwr["gated"] and not _is_number_text(monotony_text) and not _is_number_text(strain_text):
                     message = str(acwr["text"])
                     if monotony_text not in (message, MONOTONY_OPEN_WEEK_TEXT) and not message.endswith(monotony_text):
