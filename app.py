@@ -2840,14 +2840,21 @@ def _is_number_text(value: object) -> bool:
     return True
 
 
-def _render_hoy_load_table(rows: list[dict[str, object]], columns: list[str]) -> None:
+def _render_hoy_load_table(
+    rows: list[dict[str, object]], columns: list[str], *, asof: dict[str, str] | None = None
+) -> None:
     """Bloque 1 de Hoy como tabla HTML que corta en lineas (sin scroll a 1366 px).
 
     Una fila bloqueada lleva un solo mensaje (`_span`) desde ACWR hasta la
     ultima columna en vez de repetirlo en ACWR, monotonia y strain.
     """
     span_from = columns.index(HOY_LOAD_SPAN_COLUMN)
-    head = "".join(f"<th>{html.escape(column)}</th>" for column in columns)
+    asof = asof or {}
+    head = "".join(
+        f'<th data-asof="{html.escape(asof[column])}">{html.escape(column)}</th>' if column in asof
+        else f"<th>{html.escape(column)}</th>"
+        for column in columns
+    )
     body = []
     for row in rows:
         cells = []
@@ -5393,21 +5400,21 @@ def render_decision_panel(decision_eval_source: str):
                 risk_df["delta_sRPE_text"] = OPEN_WEEK_COMPARISON_TEXT
             risk_df = risk_df.sort_values(["weekly_sRPE", "strain"], ascending=[False, False])
             report_state = _current_report_state_snapshot()
-            # Medidas DIARIAS de contexto (ACWR EWMA y la lectura de carga del
-            # PDF): a hoy en la semana en curso y en la semana por defecto (la de
-            # referencia); en cualquier otra semana cerrada elegida a mano, al
-            # domingo de esa semana y sin lectura (como antes). No son sumas
-            # semanales: no tienen sesgo de semana parcial. Monotonia y strain
-            # siguen siendo de la semana elegida.
-            daily_measures_today = selected_week is not None and (
+            # ACWR EWMA, como en main: semana en curso a hoy (present=True);
+            # cualquier semana cerrada, la de referencia incluida, al domingo de
+            # esa semana y sin proyecciones (es la semana que analiza el PDF).
+            acwr_reference_date = app_today() if selected_week_is_current else reference_date
+            # "Lectura de carga (PDF)": en la semana en curso (como main) y en la
+            # semana de referencia, con la linea del PDF profe de esa misma
+            # semana. En semanas cerradas mas viejas, sin la columna (como main).
+            show_load_reading = selected_week is not None and (
                 selected_week_is_current or selected_week == default_selected_week
             )
-            acwr_reference_date = app_today() if daily_measures_today else reference_date
             columns = [
                 "Atleta", "sRPE semana (reportado)", "Delta sRPE", "Sesiones sin sRPE",
                 HOY_LOAD_SPAN_COLUMN, "Monotonía", "Strain",
             ]
-            if daily_measures_today:
+            if show_load_reading:
                 columns.append(HOY_LOAD_READING_COLUMN)
             hoy_rows: list[dict[str, object]] = []
             for _, row in risk_df.iterrows():
@@ -5417,8 +5424,8 @@ def render_decision_panel(decision_eval_source: str):
                 monotony_text, strain_text = week_monotony_strain(
                     report_state, name, selected_week, row.get("sessions_count")
                 )
-                # Semana cerrada elegida a mano: el ACWR a esa fecha, sin proyecciones.
-                acwr = _acwr_reading_for(name, acwr_reference_date, present=daily_measures_today)
+                # Semana cerrada: el ACWR a esa fecha, sin proyecciones.
+                acwr = _acwr_reading_for(name, acwr_reference_date, present=selected_week_is_current)
                 item: dict[str, object] = {
                     "Atleta": f"{name}  🔶 RTP" if name in rtp_athletes else name,
                     "sRPE semana (reportado)": f"{row['weekly_sRPE']:.0f}",
@@ -5429,34 +5436,35 @@ def render_decision_panel(decision_eval_source: str):
                     "Strain": strain_text,
                     "_span": None,
                 }
-                if daily_measures_today:
+                if selected_week_is_current:
                     # La misma linea de carga que el ejecutivo del PDF profe.
                     readout = _load_readout_for(name)
                     item[HOY_LOAD_READING_COLUMN] = readout["load_line"] or "—"
-                    weekly_values_shown = _is_number_text(monotony_text) or _is_number_text(strain_text)
-                    if (acwr["gated"] or readout["block"].code) and (selected_week_is_current or not weekly_values_shown):
+                    if acwr["gated"] or readout["block"].code:
                         # Bloqueado: el motivo una sola vez (la linea "Carga:" del PDF).
-                        # En la semana de referencia (cerrada) solo si no hay monotonia
-                        # ni strain con numero: el mensaje unico no debe taparlos. Y su
-                        # motivo de semana va en el mensaje, como en las semanas cerradas.
-                        message = str(readout["load_line"] or acwr["display"])
-                        if (
-                            not selected_week_is_current
-                            and monotony_text not in (message, MONOTONY_OPEN_WEEK_TEXT)
-                            and monotony_text not in message
-                        ):
+                        item["_span"] = readout["load_line"] or acwr["display"]
+                else:
+                    if show_load_reading:
+                        # Solo si el PDF profe analiza esta misma semana para el
+                        # atleta; si analiza otra (p. ej. por datos del domingo), "—".
+                        readout = _load_readout_for(name)
+                        pdf_week = pd.to_datetime(
+                            str(readout.get("week_label") or "").split(" - ")[0], dayfirst=True, errors="coerce"
+                        )
+                        same_week = pd.notna(pdf_week) and pd.Timestamp(pdf_week).normalize() == selected_week
+                        item[HOY_LOAD_READING_COLUMN] = (readout["load_line"] or "—") if same_week else "—"
+                    if acwr["gated"] and not _is_number_text(monotony_text) and not _is_number_text(strain_text):
+                        message = str(acwr["text"])
+                        if monotony_text not in (message, MONOTONY_OPEN_WEEK_TEXT) and not message.endswith(monotony_text):
                             message += f" · Monotonía y strain: {monotony_text}"
                         item["_span"] = message
-                elif acwr["gated"] and not _is_number_text(monotony_text) and not _is_number_text(strain_text):
-                    message = str(acwr["text"])
-                    if monotony_text not in (message, MONOTONY_OPEN_WEEK_TEXT) and not message.endswith(monotony_text):
-                        message += f" · Monotonía y strain: {monotony_text}"
-                    item["_span"] = message
                 hoy_rows.append(item)
-            _render_hoy_load_table(hoy_rows, columns)
+            # La fecha del ACWR va en el encabezado (data-asof + CSS): el texto de
+            # la celda <th> no cambia, porque los tests lo usan como nombre de columna.
+            _render_hoy_load_table(hoy_rows, columns, asof={HOY_LOAD_SPAN_COLUMN: f"al {acwr_reference_date:%d/%m}"})
             st.caption(
                 f"ACWR EWMA al {acwr_reference_date:%d/%m}"
-                + (" (hoy)" if daily_measures_today else " (domingo de la semana elegida)")
+                + (" (hoy)" if selected_week_is_current else " (domingo de la semana elegida)")
                 + f" · monotonía y strain de la semana {_format_week_label(selected_week, is_current_week=selected_week_is_current)}."
             )
             st.caption(ACWR_CONTEXT_HELP)

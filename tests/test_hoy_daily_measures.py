@@ -1,13 +1,16 @@
-"""Hoy: el ACWR EWMA y la lectura de carga son medidas DIARIAS, a hoy por defecto.
+"""Hoy: ACWR EWMA y "Lectura de carga (PDF)" en la tabla de carga semanal.
 
-Con la semana de referencia nueva (ultima cerrada), la tabla de carga de Hoy
-mostraba por defecto el ACWR del domingo pasado y perdia la columna
-"Lectura de carga (PDF)". El ACWR no es una suma semanal: no tiene sesgo de
-semana parcial. Regla:
-- semana en curso o semana por defecto: ACWR a hoy (`present=True`) y lectura
-  de carga (la linea "Carga:" del PDF profe);
-- cualquier otra semana cerrada elegida a mano: ACWR al domingo de esa semana
-  (`present=False`) y sin la columna de lectura (como en main).
+La semana de referencia (por defecto, la ultima cerrada) ES la semana que
+analiza el PDF profe. Regla:
+- semana en curso: como en main (ACWR a hoy con `present=True` y lectura de
+  carga del PDF);
+- semana de referencia: ACWR al domingo de esa semana con `present=False`
+  (como cualquier semana cerrada en main, sin proyecciones) y la columna
+  "Lectura de carga (PDF)" con la linea "Carga:" del PDF profe de esa misma
+  semana; si para un atleta el PDF analiza otra semana, "—";
+- semana cerrada mas vieja elegida a mano: como en main (ACWR a su domingo,
+  `present=False`, sin la columna de lectura).
+El encabezado de la columna ACWR dice a que fecha esta (data-asof).
 
 Los esperados salen de las mismas funciones que envuelve app.py
 (`_acwr_reading_for` -> `professional_acwr_reading`, `_load_readout_for` ->
@@ -38,24 +41,11 @@ TMP_ROOT = Path(__file__).resolve().parent / ".tmp_hoy_daily"
 ACWR = "ACWR EWMA (contexto)"
 READING = "Lectura de carga (PDF)"
 OLDER_CLOSED_WEEK = CLOSED_WEEK - pd.Timedelta(days=7)
+PROJECTIONS = ("ACWR desde ~", "estable desde", "Registrá tu RPE")
 SNAPSHOT_KEYS = (
     "rpe_df", "wellness_df", "completion_df", "rep_load_df", "raw_df", "prepared_raw_df", "session_notes_df",
     "maxes_df", "jump_df", "athlete_profile_df",
 )
-
-
-def row_monotony(case, name: str) -> str:
-    """Texto de monotonia de la semana de referencia (el del anexo del PDF)."""
-    weekly = case.at.session_state["weekly_summaries"]["weekly_load"].copy()
-    weekly["week_start"] = pd.to_datetime(weekly["week_start"]).dt.normalize()
-    sessions = weekly.loc[weekly["week_start"].eq(CLOSED_WEEK) & weekly["Athlete"].eq(name), "sessions_count"]
-    return rg.week_monotony_strain(case._state(), name, CLOSED_WEEK, sessions.iloc[0] if len(sessions) else None)[0]
-
-
-def _span(row: pd.Series) -> str | None:
-    """Mensaje unico de una fila bloqueada (el parser deja NaN si no hay)."""
-    value = row["_span"]
-    return None if value is None or pd.isna(value) else str(value)
 
 
 def _align_raw_dates(store: Path) -> None:
@@ -66,6 +56,16 @@ def _align_raw_dates(store: Path) -> None:
         if column in raw.columns:
             raw[column] = raw["Assigned Date"]
     raw.to_csv(path, index=False)
+
+
+def _span(row: pd.Series) -> str | None:
+    """Mensaje unico de una fila bloqueada (el parser deja NaN si no hay)."""
+    value = row["_span"]
+    return None if value is None or pd.isna(value) else str(value)
+
+
+def _cells(row: pd.Series) -> str:
+    return " ".join(str(value) for value in row.values if value is not None and not pd.isna(value))
 
 
 class _DailyMeasuresCase(unittest.TestCase):
@@ -117,44 +117,49 @@ class _DailyMeasuresCase(unittest.TestCase):
         self.assertFalse(self.at.exception, self.at.exception)
         self.assertEqual(pd.Timestamp(self.at.selectbox(key="decision_week").value).normalize(), week)
 
-    def _assert_daily_measures_today(self, *, current_week: bool) -> None:
+    def _table_html(self) -> str:
+        return next(str(m.value) for m in self.at.markdown if 'data-table="hoy-carga-semanal"' in str(m.value))
+
+    def _assert_closed_week(self, week: pd.Timestamp, *, with_reading: bool) -> int:
+        """Semana cerrada: ACWR a su domingo sin proyecciones; lectura solo si `with_reading`."""
+        sunday = week + pd.Timedelta(days=6)
         table = _hoy_table(self.at)
-        self.assertIn(READING, table.columns)
+        self.assertEqual(READING in table.columns, with_reading)
+        self.assertIn(f'data-asof="al {sunday:%d/%m}"', self._table_html())
         state = self._state()
-        checked = 0
+        readings = 0
         for _, row in table.iterrows():
             name = str(row["Atleta"]).split("  ")[0]
-            acwr = rg.professional_acwr_reading(dict(state), name, reference_date=app_today(), present=True)
-            load_line = rg.athlete_load_readout(dict(state), name)["load_line"]
+            acwr = rg.professional_acwr_reading(dict(state), name, reference_date=sunday, present=False)
             with self.subTest(athlete=name):
+                for projection in PROJECTIONS:
+                    self.assertNotIn(projection, _cells(row))
                 if _span(row):
-                    # Fila bloqueada: un solo mensaje (la linea "Carga:"), como en main.
-                    # En la semana de referencia solo si monotonia y strain no tienen numero.
-                    if current_week:
-                        self.assertEqual(_span(row), load_line or acwr["display"])
+                    # Como en main para semanas cerradas: el motivo del ACWR una sola vez.
+                    self.assertTrue(_span(row).startswith(str(acwr["text"])), _span(row))
+                    continue
+                self.assertEqual(row[ACWR], acwr["display"])
+                if with_reading:
+                    readout = rg.athlete_load_readout(dict(state), name)
+                    pdf_week = pd.to_datetime(str(readout["week_label"]).split(" - ")[0], dayfirst=True, errors="coerce")
+                    if pd.notna(pdf_week) and pd.Timestamp(pdf_week).normalize() == week:
+                        self.assertEqual(row[READING], readout["load_line"] or "—")
+                        readings += 1
                     else:
-                        # Semana cerrada: la linea "Carga:" y el motivo de su monotonia.
-                        self.assertTrue(_span(row).startswith(load_line or acwr["display"]), _span(row))
-                        self.assertIn(row_monotony(self, name), _span(row))
-                    if not current_week:
-                        self.assertTrue(acwr["gated"] or rg.athlete_load_readout(dict(state), name)["block"].code)
-                else:
-                    self.assertEqual(row[ACWR], acwr["display"])
-                    self.assertEqual(row[READING], load_line or "—")
-                checked += 1
-        self.assertGreater(checked, 0)
-        captions = " ".join(str(c.value) for c in self.at.caption)
-        self.assertIn(f"ACWR EWMA al {app_today():%d/%m} (hoy)", captions)
+                        self.assertEqual(row[READING], "—")
+        return readings
 
 
 class ThursdayDefaultWeekTest(_DailyMeasuresCase):
-    """Jueves 10/12, vista por defecto (semana de referencia 30/11): ACWR a hoy y lectura."""
+    """Jueves 10/12, vista por defecto (semana de referencia 30/11): ACWR al 06/12 y lectura del PDF."""
 
     def test_default_is_the_reference_week(self):
         self.assertEqual(pd.Timestamp(self.at.selectbox(key="decision_week").value).normalize(), CLOSED_WEEK)
 
-    def test_acwr_and_reading_are_today(self):
-        self._assert_daily_measures_today(current_week=False)
+    def test_acwr_at_sunday_and_pdf_reading(self):
+        self._assert_closed_week(CLOSED_WEEK, with_reading=True)
+        captions = " ".join(str(c.value) for c in self.at.caption)
+        self.assertIn("ACWR EWMA al 06/12 (domingo de la semana elegida)", captions)
 
     def test_monotony_and_strain_stay_of_the_selected_week(self):
         state = self._state()
@@ -167,63 +172,61 @@ class ThursdayDefaultWeekTest(_DailyMeasuresCase):
             expected = rg.week_monotony_strain(dict(state), name, CLOSED_WEEK, sessions.iloc[0] if len(sessions) else None)
             with self.subTest(athlete=name):
                 if _span(row):
-                    # Mensaje unico solo si la semana no tiene monotonia/strain con numero.
-                    self.assertFalse(any(text.replace(".", "", 1).isdigit() for text in expected), expected)
+                    self.assertIn(expected[0], _span(row))
                 else:
                     self.assertEqual((row["Monotonía"], row["Strain"]), expected)
 
 
-class ThursdayDefaultWeekCoveredTest(ThursdayDefaultWeekTest):
-    """Igual que el anterior con cobertura de RPE completa: ACWR y lectura en su celda."""
+class ThursdayDefaultWeekCoveredTest(_DailyMeasuresCase):
+    """Jueves por defecto con cobertura de RPE completa: filas sin bloquear, ACWR y lectura en su celda."""
 
     ALIGN_RAW = True
 
-    def test_rows_are_not_blocked(self):
+    def test_rows_are_not_blocked_and_reading_is_the_pdf_line(self):
         table = _hoy_table(self.at)
         self.assertTrue(table["_span"].isna().all(), table["_span"].tolist())
+        readings = self._assert_closed_week(CLOSED_WEEK, with_reading=True)
+        self.assertGreater(readings, 0, "ninguna fila con la lectura del PDF de esa semana")
         self.assertTrue(table[ACWR].str.contains(r"\d", regex=True).all(), table[ACWR].tolist())
 
 
 class ThursdayCurrentWeekTest(_DailyMeasuresCase):
     """Jueves 10/12 eligiendo la semana en curso: igual que en main."""
 
-    def test_acwr_and_reading_are_today(self):
+    def test_acwr_today_and_reading(self):
         self._select(CURRENT_WEEK)
-        self._assert_daily_measures_today(current_week=True)
+        table = _hoy_table(self.at)
+        self.assertIn(READING, table.columns)
+        self.assertIn(f'data-asof="al {app_today():%d/%m}"', self._table_html())
+        state = self._state()
+        for _, row in table.iterrows():
+            name = str(row["Atleta"]).split("  ")[0]
+            acwr = rg.professional_acwr_reading(dict(state), name, reference_date=app_today(), present=True)
+            load_line = rg.athlete_load_readout(dict(state), name)["load_line"]
+            with self.subTest(athlete=name):
+                if _span(row):
+                    self.assertEqual(_span(row), load_line or acwr["display"])
+                else:
+                    self.assertEqual(row[ACWR], acwr["display"])
+                    self.assertEqual(row[READING], load_line or "—")
 
 
 class ThursdayOlderClosedWeekTest(_DailyMeasuresCase):
-    """Jueves 10/12 eligiendo una semana cerrada mas vieja (23/11): igual que en main."""
+    """Jueves 10/12 eligiendo una semana cerrada mas vieja (23/11): igual que en main, sin lectura."""
 
     def test_acwr_at_that_sunday_without_reading(self):
         self._select(OLDER_CLOSED_WEEK)
-        table = _hoy_table(self.at)
-        self.assertNotIn(READING, table.columns)
-        state = self._state()
-        sunday = OLDER_CLOSED_WEEK + pd.Timedelta(days=6)
-        checked = 0
-        for _, row in table.iterrows():
-            name = str(row["Atleta"]).split("  ")[0]
-            acwr = rg.professional_acwr_reading(dict(state), name, reference_date=sunday, present=False)
-            with self.subTest(athlete=name):
-                if _span(row):
-                    self.assertTrue(_span(row).startswith(str(acwr["text"])), _span(row))
-                else:
-                    self.assertEqual(row[ACWR], acwr["display"])
-                checked += 1
-        self.assertGreater(checked, 0)
-        captions = " ".join(str(c.value) for c in self.at.caption)
-        self.assertIn(f"ACWR EWMA al {sunday:%d/%m} (domingo de la semana elegida)", captions)
+        self._assert_closed_week(OLDER_CLOSED_WEEK, with_reading=False)
 
 
 class MondayDefaultWeekTest(_DailyMeasuresCase):
-    """Lunes 07/12, vista por defecto: ACWR a hoy y lectura."""
+    """Lunes 07/12, vista por defecto: lo mismo que el jueves, con su semana de referencia (30/11)."""
 
     NOW = MONDAY
 
-    def test_acwr_and_reading_are_today(self):
+    def test_acwr_at_sunday_and_pdf_reading(self):
         self.assertEqual(pd.Timestamp(self.at.selectbox(key="decision_week").value).normalize(), CLOSED_WEEK)
-        self._assert_daily_measures_today(current_week=False)
+        self._assert_closed_week(CLOSED_WEEK, with_reading=True)
 
 
 if __name__ == "__main__":
