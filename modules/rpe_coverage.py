@@ -376,11 +376,12 @@ def session_dates_by_athlete(raw_df: pd.DataFrame | None) -> dict[str, pd.Dateti
 def logged_dates_by_athlete(rpe_df: pd.DataFrame | None, value_col: str = "sRPE") -> dict[str, pd.DatetimeIndex]:
     """Fechas con sRPE > 0 por atleta (clave de cruce sin tildes)."""
     from modules.load_monitoring import athlete_match_key
+    from modules.text_keys import map_text_keys
 
     if rpe_df is None or rpe_df.empty or not {"Athlete", "Date"}.issubset(rpe_df.columns):
         return {}
     frame = pd.DataFrame({
-        "key": rpe_df["Athlete"].map(athlete_match_key),
+        "key": map_text_keys(rpe_df["Athlete"], athlete_match_key),
         "Date": pd.to_datetime(rpe_df["Date"], errors="coerce").dt.normalize(),
     })
     if value_col in rpe_df.columns:

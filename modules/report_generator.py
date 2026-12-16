@@ -18,6 +18,7 @@ import threading
 
 import pandas as pd
 from modules.app_clock import app_now
+from modules.text_keys import map_text_keys
 
 from modules.athlete_names import normalize_athlete_name
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
@@ -1742,7 +1743,9 @@ def _professional_name_key(value: object) -> str:
 
 def _professional_athlete_mask(series: pd.Series, athlete: str) -> pd.Series:
     target = _professional_name_key(athlete)
-    return series.apply(_professional_name_key).eq(target)
+    # Misma clave que `series.apply(_professional_name_key)`, calculada una vez
+    # por nombre distinto y no por fila (ver modules.text_keys).
+    return map_text_keys(series, _professional_name_key, method="apply").eq(target)
 
 
 def _professional_quadrant_display_name(value: object, *, max_chars: int = 26) -> str:

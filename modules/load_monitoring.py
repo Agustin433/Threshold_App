@@ -10,6 +10,7 @@ import pandas as pd
 
 from modules.data_loader import raw_session_date_column
 from modules.metrics import calculate_monotony
+from modules.text_keys import map_text_keys
 
 ACWR_ZONES = (
     (0.00, 0.80, "Subcarga", "#4A9FD4"),
@@ -176,7 +177,8 @@ def training_dates_by_athlete(raw_df: pd.DataFrame | None) -> dict[str, pd.Datet
         return {}
     ledger = pd.DataFrame(
         {
-            "key": raw_df[athlete_col].map(athlete_match_key),
+            # Una vez por nombre distinto, no por fila (mismo resultado que .map).
+            "key": map_text_keys(raw_df[athlete_col], athlete_match_key),
             "Date": pd.to_datetime(raw_df[date_col], errors="coerce").dt.normalize(),
         }
     ).dropna()
