@@ -94,6 +94,7 @@ from local_store import (
     build_load_models,
     build_weekly_summaries,
     build_dataset_summaries,
+    athlete_name_columns,
     collect_athlete_names,
     find_athlete_name_conflicts,
     load_athlete_registry,
@@ -2247,16 +2248,19 @@ def _known_athlete_names_from(*frames: pd.DataFrame | None) -> list[str]:
 
 def known_athlete_names() -> list[str]:
     # El registro (athletes.csv) vive en el store: su mtime entra en la firma.
+    # De cada tabla solo se lee (y se firma) la columna Athlete.
     return cached_derived_call(
         "known_athlete_names",
         _known_athlete_names_from,
-        st.session_state.rpe_df,
-        st.session_state.wellness_df,
-        st.session_state.rep_load_df,
-        st.session_state.raw_df,
-        st.session_state.session_notes_df,
-        st.session_state.maxes_df,
-        st.session_state.jump_df,
+        *athlete_name_columns(
+            st.session_state.rpe_df,
+            st.session_state.wellness_df,
+            st.session_state.rep_load_df,
+            st.session_state.raw_df,
+            st.session_state.session_notes_df,
+            st.session_state.maxes_df,
+            st.session_state.jump_df,
+        ),
     )
 
 
@@ -3817,7 +3821,7 @@ with st.sidebar:
     detected_profile_athletes = cached_derived_call(
         "collect_athlete_names",
         collect_athlete_names,
-        st.session_state.rpe_df, st.session_state.jump_df, st.session_state.raw_df,
+        *athlete_name_columns(st.session_state.rpe_df, st.session_state.jump_df, st.session_state.raw_df),
     )
     existing_profile_athletes = set()
     profile_df_state = st.session_state.athlete_profile_df

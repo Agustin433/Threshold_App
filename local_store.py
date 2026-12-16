@@ -310,6 +310,20 @@ def collect_athlete_names(*frames: pd.DataFrame | None) -> list[str]:
     return sorted(names)
 
 
+def athlete_name_columns(*frames: pd.DataFrame | None) -> tuple[pd.DataFrame | None, ...]:
+    """Lo unico de cada tabla que lee `collect_athlete_names`: la columna Athlete.
+
+    Sirve para firmar el cache de nombres con esa columna y no con la tabla
+    entera (Raw Workouts: ~80.000 filas x 29 columnas en cada rerun).
+    `collect_athlete_names` da exactamente lo mismo con el resultado que con
+    las tablas completas: una tabla sin columna Athlete se salta igual que None.
+    """
+    return tuple(
+        (frame[["Athlete"]] if "Athlete" in frame.columns else None) if isinstance(frame, pd.DataFrame) else frame
+        for frame in frames
+    )
+
+
 def load_athlete_registry() -> list[str]:
     _ensure_store_dir()
     if not ATHLETE_REGISTRY_PATH.exists():
