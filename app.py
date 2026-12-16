@@ -94,6 +94,7 @@ from local_store import (
     build_load_models,
     build_weekly_summaries,
     build_dataset_summaries,
+    athlete_name_columns,
     collect_athlete_names,
     find_athlete_name_conflicts,
     load_athlete_registry,
@@ -2247,16 +2248,19 @@ def _known_athlete_names_from(*frames: pd.DataFrame | None) -> list[str]:
 
 def known_athlete_names() -> list[str]:
     # El registro (athletes.csv) vive en el store: su mtime entra en la firma.
+    # De cada tabla solo se lee (y se firma) la columna Athlete.
     return cached_derived_call(
         "known_athlete_names",
         _known_athlete_names_from,
-        st.session_state.rpe_df,
-        st.session_state.wellness_df,
-        st.session_state.rep_load_df,
-        st.session_state.raw_df,
-        st.session_state.session_notes_df,
-        st.session_state.maxes_df,
-        st.session_state.jump_df,
+        *athlete_name_columns(
+            st.session_state.rpe_df,
+            st.session_state.wellness_df,
+            st.session_state.rep_load_df,
+            st.session_state.raw_df,
+            st.session_state.session_notes_df,
+            st.session_state.maxes_df,
+            st.session_state.jump_df,
+        ),
     )
 
 
@@ -2793,14 +2797,64 @@ RPE_COVERAGE_HELP = (
 )
 
 
-def _load_readout_for(athlete: object) -> dict[str, object]:
+# Claves del estado que lee `athlete_load_readout` (todo su arbol de llamadas;
+# verificado leyendo el codigo y con tests/test_load_readout_cache.py). La
+# firma del cache se arma solo con estas tablas: no hashea maxes, notas ni
+# cargas por repeticion, que el readout no usa.
+_LOAD_READOUT_STATE_KEYS = (
+    "rpe_df",
+    "wellness_df",
+    "completion_df",
+    "raw_df",
+    "prepared_raw_df",
+    "jump_df",
+    "athlete_profile_df",
+    "acwr_dict",
+    "mono_dict",
+    "weekly_summaries",
+    "raw_history_df",
+    "rpe_history_df",
+    "wellness_history_df",
+)
+
+
+def _shared_load_readouts(state: dict[str, object], athletes: tuple[str, ...]) -> dict[str, dict[str, object]]:
+    # `athlete_load_readout` guarda un cache interno
+    # (`__professional_jump_history_cache__<atleta>`) en el dict que recibe:
+    # cada atleta recibe su propia copia, igual que antes recibia un snapshot
+    # nuevo, y el dict firmado no se toca.
+    return {athlete: athlete_load_readout(dict(state), athlete) for athlete in athletes}
+
+
+def _load_readouts_for(athletes) -> dict[str, dict[str, object]]:
+    """`_load_readout_for` de varios atletas con una sola firma de las tablas.
+
+    Hoy y Equipo leen la carga de todo el plantel en cada rerun: firmar las
+    tablas una vez por atleta costaba mas que el calculo. Cada lectura es la
+    misma que la individual (mismo estado, copia propia por atleta).
+    """
+    names = tuple(dict.fromkeys(str(athlete) for athlete in athletes))
+    snapshot = _current_report_state_snapshot()
+    state = {key: snapshot[key] for key in _LOAD_READOUT_STATE_KEYS if key in snapshot}
+    return cached_derived_call("athlete_load_readouts", _shared_load_readouts, state, names)
+
+
+def _load_readout_for(athlete: object, readouts: dict[str, dict[str, object]] | None = None) -> dict[str, object]:
     """La carga del atleta como la dice el PDF profe (`athlete_load_readout`), a hoy.
 
     % RPE y % bienestar de 28 d, ACWR (gate unico), monotonia/strain de la
     semana analizada y la linea de carga: lo mismo en Hoy, Resumen, Carga y
     bienestar, Recorrido y Equipo.
+
+    Memoizado por firma (modules.derived_cache): contenido de las tablas que
+    lee, atleta, version del store y dia de la app. Datos nuevos u otro dia
+    -> se recalcula; el resultado se devuelve como copia. `readouts`: las
+    lecturas del plantel ya pedidas con `_load_readouts_for` (Hoy y Equipo),
+    para no volver a firmar las tablas por cada atleta.
     """
-    return athlete_load_readout(_current_report_state_snapshot(), str(athlete))
+    if readouts is None:
+        readouts = _load_readouts_for((athlete,))
+    return readouts[str(athlete)]
 
 
 def _readout_metric(text: object) -> str:
@@ -3767,7 +3821,7 @@ with st.sidebar:
     detected_profile_athletes = cached_derived_call(
         "collect_athlete_names",
         collect_athlete_names,
-        st.session_state.rpe_df, st.session_state.jump_df, st.session_state.raw_df,
+        *athlete_name_columns(st.session_state.rpe_df, st.session_state.jump_df, st.session_state.raw_df),
     )
     existing_profile_athletes = set()
     profile_df_state = st.session_state.athlete_profile_df
@@ -5417,6 +5471,12 @@ def render_decision_panel(decision_eval_source: str):
             if show_load_reading:
                 columns.append(HOY_LOAD_READING_COLUMN)
             hoy_rows: list[dict[str, object]] = []
+            # Las mismas lecturas que se piden fila por fila abajo, con una sola firma.
+            load_readouts = (
+                _load_readouts_for(risk_df["Athlete"].astype(str))
+                if selected_week_is_current or show_load_reading
+                else {}
+            )
             for _, row in risk_df.iterrows():
                 name = str(row["Athlete"])
                 # Monotonia/strain: mismo texto y redondeo que el anexo; la semana
@@ -5438,7 +5498,7 @@ def render_decision_panel(decision_eval_source: str):
                 }
                 if selected_week_is_current:
                     # La misma linea de carga que el ejecutivo del PDF profe.
-                    readout = _load_readout_for(name)
+                    readout = _load_readout_for(name, load_readouts)
                     item[HOY_LOAD_READING_COLUMN] = readout["load_line"] or "—"
                     if acwr["gated"] or readout["block"].code:
                         # Bloqueado: el motivo una sola vez (la linea "Carga:" del PDF).
@@ -5447,7 +5507,7 @@ def render_decision_panel(decision_eval_source: str):
                     if show_load_reading:
                         # Solo si el PDF profe analiza esta misma semana para el
                         # atleta; si analiza otra (p. ej. por datos del domingo), "—".
-                        readout = _load_readout_for(name)
+                        readout = _load_readout_for(name, load_readouts)
                         pdf_week = pd.to_datetime(
                             str(readout.get("week_label") or "").split(" - ")[0], dayfirst=True, errors="coerce"
                         )
@@ -7270,12 +7330,14 @@ def _render_team_load_tab() -> None:
     if rdf is not None and st.session_state.acwr_dict:
         render_subsection_header("Estado de carga", "foto actual del equipo a partir de la última sesión", kicker="Equipo")
         team_rows = []
-        for ath, adf in st.session_state.acwr_dict.items():
-            last = latest_training_day_row(adf)
-            if last.empty: continue
+        team_athletes = [
+            (ath, adf) for ath, adf in st.session_state.acwr_dict.items() if not latest_training_day_row(adf).empty
+        ]
+        # Lo mismo que el PDF profe del atleta (`athlete_load_readout`), con una sola firma.
+        team_readouts = _load_readouts_for(ath for ath, _ in team_athletes) if team_athletes else {}
+        for ath, adf in team_athletes:
             last_logged = adf[pd.to_numeric(adf["sRPE_diario"], errors="coerce") > 0].tail(1)
-            # Lo mismo que el PDF profe del atleta (`athlete_load_readout`).
-            readout = _load_readout_for(ath)
+            readout = _load_readout_for(ath, team_readouts)
             team_rows.append({
                 "Atleta": ath,
                 "sRPE últimas sesión": f"{last_logged['sRPE_diario'].values[0]:.0f} UA" if not last_logged.empty else "—",
