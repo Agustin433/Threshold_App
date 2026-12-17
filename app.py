@@ -7,6 +7,8 @@ Soporta todos los exports de Teambuildr + evaluaciones de saltos.
 Autor: Sistema construido para Agustín Esterman - Threshold S&C / San Martín Handball
 """
 
+import logging
+
 import streamlit as st
 import pandas as pd
 from modules.app_clock import app_now, app_today, app_today_date
@@ -311,6 +313,7 @@ from modules.report_generator import (
     export_excel as shared_export_excel,
     generate_module_insights,
     generate_visual_report_pdf,
+    PDF_BUILD_FAILED_TEXT,
     ReportBuildError,
     normalize_report_audience,
     report_requires_individual,
@@ -7833,6 +7836,14 @@ elif active_main_view == VIEW_REPORTES:
                 # Nunca otro reporte en lugar del pedido: se muestra el motivo.
                 pdf_bytes = None
                 pdf_error = str(exc)
+            except Exception:
+                # Cualquier otra falla de reportlab: el detalle va al log, el
+                # usuario ve un mensaje claro y la vista (y el Excel) siguen.
+                logging.getLogger(__name__).exception(
+                    "Fallo al generar el PDF %s de %s", report_audience, preview_athlete
+                )
+                pdf_bytes = None
+                pdf_error = PDF_BUILD_FAILED_TEXT
             ath_label = preview_athlete.replace(" ", "_") if preview_athlete != "Todos" else "Equipo"
             audience_label = audience_choice.replace(" ", "_")
             st.session_state.report_export_payload = {
