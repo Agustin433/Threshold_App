@@ -125,7 +125,7 @@ class TeamPdfCardsTest(unittest.TestCase):
 
     def test_pdf_card_page_has_no_individual_cards(self):
         page = next(text for text in self.pages if "Resumen ejecutivo" in text)
-        cards_text = page.split("Resumen ejecutivo", 1)[1].split("Semana actual", 1)[0]
+        cards_text = page.split("Resumen ejecutivo", 1)[1].split("Calidad de datos", 1)[0]
         for label in INDIVIDUAL_LABELS:
             with self.subTest(etiqueta=label):
                 self.assertIsNone(re.search(rf"(?m)^{re.escape(label)}", cards_text), cards_text)
