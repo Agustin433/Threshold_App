@@ -58,3 +58,27 @@ def default_week(weeks: Iterable[object], today: object | None = None) -> tuple[
     if closed:
         return closed[-1], True
     return normalized[-1], False
+
+
+def reference_week_from_summaries(weekly_summaries: dict | None) -> tuple[pd.Timestamp | None, bool]:
+    """Semana de referencia de los resumenes semanales (Hoy, PDF y Excel de equipo).
+
+    Candidatas: las semanas de carga, wellness, carga externa y equipo; la
+    regla es `default_week` (la ultima cerrada con datos).
+    """
+    weeks: list[pd.Timestamp] = []
+    for key in ("weekly_load", "weekly_wellness", "weekly_external", "weekly_team"):
+        frame = (weekly_summaries or {}).get(key) if isinstance(weekly_summaries, dict) else None
+        if frame is not None and not frame.empty and "week_start" in frame.columns:
+            weeks.extend(pd.to_datetime(frame["week_start"], errors="coerce").dropna().dt.normalize().tolist())
+    return default_week(weeks)
+
+
+def week_label(week_start: object, *, is_current_week: bool = False, today: object | None = None) -> str:
+    """"dd/mm - dd/mm", o "dd/mm - hoy (en curso)" para la semana en curso."""
+    week_start_ts = pd.Timestamp(week_start).normalize()
+    today_ts = app_today() if today is None else pd.Timestamp(today).normalize()
+    if is_current_week:
+        return f"{week_start_ts:%d/%m} - {today_ts:%d/%m} (en curso)"
+    week_end_ts = week_start_ts + pd.Timedelta(days=6)
+    return f"{week_start_ts:%d/%m} - {week_end_ts:%d/%m}"

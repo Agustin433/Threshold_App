@@ -18,6 +18,7 @@ import threading
 
 import pandas as pd
 from modules.app_clock import app_now
+from modules.week_scope import reference_week_from_summaries, week_label
 from modules.text_keys import map_text_keys
 
 from modules.athlete_names import normalize_athlete_name
@@ -2175,9 +2176,28 @@ def build_executive_summary_df(
 
 
 def _current_team_week_row(weekly_summaries: dict[str, object]) -> pd.Series:
-    """Fila de equipo de la semana actual (`weekly_team`): carga, wellness, monotonia y strain del equipo."""
+    """Fila de equipo de la semana actual (`weekly_team`). Se usa para el wellness
+    promedio del equipo, que el dashboard (Hoy) tambien lee de la semana actual."""
     current_team = _current_week_slice(weekly_summaries.get("weekly_team"))
     return current_team.tail(1).iloc[0] if not current_team.empty else pd.Series(dtype=object)
+
+
+def _reference_team_week_row(weekly_summaries: dict[str, object]) -> tuple[pd.Series, str | None]:
+    """(fila de `weekly_team`, rotulo) de la semana de referencia: la misma que la
+    tarjeta "Carga semanal" del dashboard Hoy (`week_scope.reference_week_from_summaries`).
+
+    Carga del equipo, atletas activos, monotonia media y strain medio salen de
+    esta fila. Solo cambia QUE semana se elige; las metricas no se recalculan.
+    """
+    week, closed = reference_week_from_summaries(weekly_summaries)
+    if week is None:
+        return pd.Series(dtype=object), None
+    label = week_label(week, is_current_week=not closed)
+    team = _normalize_weekly_frame(weekly_summaries.get("weekly_team"))
+    if team.empty or "week_start" not in team.columns:
+        return pd.Series(dtype=object), label
+    rows = team.loc[team["week_start"].dt.normalize().eq(pd.Timestamp(week).normalize())]
+    return (rows.tail(1).iloc[0] if not rows.empty else pd.Series(dtype=object)), label
 
 
 def _latest_eval_summary(summary_df: pd.DataFrame) -> tuple[str, str]:
@@ -2441,31 +2461,34 @@ def build_report_executive_sheet(
     add_row("Calidad de datos", "Estado del sistema", readiness["label"], readiness["detail"])
 
     if effective_athlete == "Todos":
-        current_load = _current_week_slice(weekly_summaries.get("weekly_load"))
+        # Carga, atletas activos, monotonia y strain del equipo: la semana de
+        # referencia del dashboard (ultima cerrada). Wellness promedio: la
+        # semana actual, como la tarjeta Wellness de Hoy. Sin conteo "en
+        # precaucion/riesgo" por ACWR > 1.3: el ACWR no tiene zonas
+        # (Impellizzeri et al. 2020, IJSPP 15:907).
         team_row = _current_team_week_row(weekly_summaries)
-        # Sin conteo "en precaucion/riesgo" por ACWR > 1.3: el ACWR no tiene
-        # zonas (Impellizzeri et al. 2020, IJSPP 15:907).
+        reference_row, reference_label = _reference_team_week_row(weekly_summaries)
 
-        week_label = "Semana actual"
-        athletes_active = _display_metric(team_row.get("athletes_active"), digits=0)
-        load_value = _display_metric(team_row.get("team_sRPE_sum"), digits=0)
+        week_text = f"Semana {reference_label}" if reference_label else "Sin semana con datos"
+        athletes_active = _display_metric(reference_row.get("athletes_active"), digits=0)
+        load_value = _display_metric(reference_row.get("team_sRPE_sum"), digits=0)
         load_detail = " | ".join(
             part for part in [
                 f"{athletes_active} atleta(s) activos" if athletes_active != "Sin dato" else None,
-                f"Monotonía media {_display_metric(team_row.get('team_monotony_mean'), digits=2)}" if _coerce_float(team_row.get("team_monotony_mean")) is not None else None,
+                f"Monotonía media {_display_metric(reference_row.get('team_monotony_mean'), digits=2)}" if _coerce_float(reference_row.get("team_monotony_mean")) is not None else None,
+                f"Strain medio {_display_metric(reference_row.get('team_strain_mean'), digits=0)}" if _coerce_float(reference_row.get("team_strain_mean")) is not None else None,
             ]
             if part
         ) or "Sin lectura semanal consolidada."
-        add_row("Semana actual", "Carga del equipo", load_value, f"{week_label} | {load_detail}")
+        add_row(week_text, "Carga del equipo", load_value, f"{week_text} | {load_detail}")
 
         wellness_value = _display_metric(team_row.get("team_wellness_mean"), digits=1)
-        strain_detail = _compact_lines(
+        wellness_detail = _compact_lines(
             [
                 completion_snapshot["detail"] if completion_snapshot["numeric"] is not None else None,
-                f"Strain medio {_display_metric(team_row.get('team_strain_mean'), digits=0)}" if _coerce_float(team_row.get("team_strain_mean")) is not None else None,
             ]
         )
-        add_row("Semana actual", "Wellness promedio", wellness_value, " | ".join(strain_detail) or "Sin wellness consolidado.")
+        add_row("Semana actual", "Wellness promedio", wellness_value, " | ".join(wellness_detail) or "Sin wellness consolidado.")
 
         if completion_snapshot["numeric"] is not None:
             add_row("Adherencia", "Completion equipo", completion_snapshot["value"], completion_snapshot["detail"])
@@ -4826,12 +4849,14 @@ def _audience_dashboard_cards(
         # wellness y monotonia de `weekly_team` y adherencia del equipo. Sin
         # ACWR (no hay ACWR del equipo; la tabla por atleta lo muestra) ni
         # CMJ/IMTP (no hay agregado de equipo).
-        team_row = _current_team_week_row(_report_weekly_summaries(state))
+        weekly_summaries = _report_weekly_summaries(state)
+        team_row = _current_team_week_row(weekly_summaries)  # wellness: semana actual
+        reference_row, _ = _reference_team_week_row(weekly_summaries)  # monotonia: semana de referencia
         team_cards: list[tuple[str, str, str]] = []
         if _coerce_float(team_row.get("team_wellness_mean")) is not None:
             team_cards.append(("Wellness promedio", _display_metric(team_row.get("team_wellness_mean"), digits=1), "#2F6B52"))
-        if _coerce_float(team_row.get("team_monotony_mean")) is not None:
-            team_cards.append(("Monotonía media", _display_metric(team_row.get("team_monotony_mean"), digits=2), "#5A595B"))
+        if _coerce_float(reference_row.get("team_monotony_mean")) is not None:
+            team_cards.append(("Monotonía media", _display_metric(reference_row.get("team_monotony_mean"), digits=2), "#5A595B"))
         if completion_value is not None:
             team_cards.append(("Adherencia", completion_display_text(completion_value), "#708C9F"))
         return team_cards[:6]
@@ -13880,8 +13905,11 @@ def _generate_visual_report_pdf_reportlab(
         completion_value = _focus_completion_value(state, effective_athlete)
         completion_text = completion_display_text(completion_value) if completion_value is not None else "Sin dato"
         adherence_label = "Adherencia del atleta" if effective_athlete != "Todos" else "Adherencia promedio"
+        week_title = "Semana actual"
         if effective_athlete == "Todos":
-            current_row = current_team.tail(1).iloc[0] if not current_team.empty else pd.Series(dtype=object)
+            # La semana de referencia del dashboard (ultima cerrada), con su rotulo.
+            current_row, reference_label = _reference_team_week_row(weekly_summaries)
+            week_title = f"Semana {reference_label}" if reference_label else "Semana"
             athletes_active = _coerce_float(current_row.get("athletes_active"))
             week_value = f"{int(athletes_active)} activos" if athletes_active is not None else "Sin dato"
         else:
@@ -13890,7 +13918,7 @@ def _generate_visual_report_pdf_reportlab(
             week_value = f"{int(sessions_count)} sesiones" if sessions_count is not None else "Sin dato"
         data = [
             [
-                _p(f"Semana actual\n{week_value}", "ReportMuted"),
+                _p(f"{week_title}\n{week_value}", "ReportMuted"),
                 _p(f"Calidad de datos\n{readiness['label']}", "ReportMuted"),
                 *([_p(f"{adherence_label}\n{completion_text}", "ReportMuted")] if completion_value is not None else []),
             ]

@@ -45,7 +45,14 @@ from modules.hoy_component import (
 )
 from modules.journey_component import render_athlete_journey
 from modules.ui_theme import brand_icon_src, brand_page_icon, inject_theme
-from modules.week_scope import NO_CLOSED_WEEK_NOTICE, OPEN_WEEK_COMPARISON_TEXT, default_week, is_closed_week
+from modules.week_scope import (
+    NO_CLOSED_WEEK_NOTICE,
+    OPEN_WEEK_COMPARISON_TEXT,
+    default_week,
+    is_closed_week,
+    reference_week_from_summaries,
+    week_label,
+)
 from charts.athlete_charts import (
     chart_athlete_evolution as shared_chart_athlete_evolution,
     chart_group_position as shared_chart_group_position,
@@ -2758,13 +2765,9 @@ def _hoy_reference_week(weekly_summaries: dict | None) -> tuple[pd.Timestamp | N
     """Semana de referencia de Hoy: la ultima cerrada con datos (regla de week_scope).
 
     Mismas semanas candidatas que el selector "Semana" con Contexto "Todos".
+    La regla vive en `week_scope` y la usan tambien el PDF y el Excel de equipo.
     """
-    weeks: list[pd.Timestamp] = []
-    for key in ("weekly_load", "weekly_wellness", "weekly_external", "weekly_team"):
-        frame = (weekly_summaries or {}).get(key) if isinstance(weekly_summaries, dict) else None
-        if frame is not None and not frame.empty and "week_start" in frame.columns:
-            weeks.extend(pd.to_datetime(frame["week_start"], errors="coerce").dropna().dt.normalize().tolist())
-    return default_week(weeks)
+    return reference_week_from_summaries(weekly_summaries)
 
 
 def _overview_week_row(df: pd.DataFrame | None, week_start: pd.Timestamp | None) -> pd.Series:
@@ -3269,12 +3272,8 @@ def _mark_file_as_processed(file_hash: str | None) -> None:
 
 
 def _format_week_label(week_start: object, *, is_current_week: bool = False, today: pd.Timestamp | None = None) -> str:
-    week_start_ts = pd.Timestamp(week_start).normalize()
-    today_ts = app_today() if today is None else pd.Timestamp(today).normalize()
-    if is_current_week:
-        return f"{week_start_ts:%d/%m} - {today_ts:%d/%m} (en curso)"
-    week_end_ts = week_start_ts + pd.Timedelta(days=6)
-    return f"{week_start_ts:%d/%m} - {week_end_ts:%d/%m}"
+    # El rotulo vive en `week_scope` y lo usan tambien el PDF y el Excel de equipo.
+    return week_label(week_start, is_current_week=is_current_week, today=today)
 
 
 # `_run_dataset_job` estaba definido dos veces; esta era la copia muerta,
