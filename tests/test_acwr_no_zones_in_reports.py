@@ -63,7 +63,11 @@ FORBIDDEN_PHRASES = (
     "cómo venís hoy",
     "luce alta",
     "subdosificada",
+    "fuera de rango",
 )
+# "fuera de rango" tambien es el aviso de validacion de altura/peso del perfil:
+# eso no es una lectura de carga y se saca antes de buscar.
+BODY_RANGE_WARNING = re.compile(r"(altura|peso)[^\n]{0,60}fuera de rango")
 FORBIDDEN_PATTERNS = (
     re.compile(r"0[.,]80?\s*[–-]\s*1[.,]30?"),  # "0.80–1.30"
     re.compile(r"[<>≤≥]\s*=?\s*(0[.,]80?|1[.,]30?|1[.,]50?)\b"),  # ">1.50", "< 0.8"
@@ -161,7 +165,7 @@ class AcwrNoZonesInReportsTest(unittest.TestCase):
 
     def test_no_zone_phrase_range_or_label(self):
         for name, text in self.outputs.items():
-            lowered = text.lower()
+            lowered = BODY_RANGE_WARNING.sub("", text.lower())
             with self.subTest(salida=name):
                 for phrase in FORBIDDEN_PHRASES:
                     self.assertNotIn(phrase, lowered)

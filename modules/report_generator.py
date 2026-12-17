@@ -70,11 +70,9 @@ from modules.load_monitoring import (
     BLOCK_LOW_COVERAGE,
     BLOCK_NO_CHRONIC,
     BLOCK_SHORT_HISTORY,
-    ACWR_ZONE_DISPLAY_LABELS,
     acwr_unavailable_reason,
     calc_acwr,
     calc_monotony_strain,
-    classify_acwr_zone,
     latest_training_day_row,
 )
 from modules.jump_analysis import (
@@ -4461,6 +4459,7 @@ def _build_snapshot_pages(summary_df: pd.DataFrame) -> list[str]:
     rows_per_page = 14
     pages: list[str] = []
     columns = display_df.columns.tolist()
+    # Claves = nombres ya renombrados por rename_map ("Wellness 3d" -> "Wellness", etc.).
     width_by_column = {"Atleta": 122, "ACWR EWMA": 52, "Wellness": 56, "CMJ": 44, "DRI": 44, "IMTP": 56, "Perfil NM": 67}
     widths = [width_by_column.get(col, 56) for col in columns]
 
@@ -4749,7 +4748,6 @@ def generate_module_insights(
             "title": "Lectura del equipo",
             "summary": "La lectura grupal resume la foto actual del plantel dentro de la ventana operativa visible.",
             "focuses": [
-                "Identificar atletas fuera de rango antes de programar el siguiente bloque.",
                 "Completar wellness y evaluaciones faltantes para cerrar la lectura por jugador.",
             ],
         }
@@ -9152,6 +9150,19 @@ def _draw_compact_professional_force_time_block(pdf: dict[str, object], payload:
     story.append(table)
 
 
+# Lecturas de carga que marcan una senal (risk_line). Las demas (lectura
+# conservadora, estable, avisos de monotonia o de bloqueo) no la marcan.
+LOAD_SIGNAL_MONOTONY_TEXT = "La carga reciente parece homogénea y con riesgo de acumulación por monotonía."
+LOAD_SIGNAL_RISING_TEXT = "La carga reciente está en ascenso y conviene corroborar su tolerancia con wellness y disponibilidad."
+LOAD_SIGNAL_TEXTS = (LOAD_SIGNAL_MONOTONY_TEXT, LOAD_SIGNAL_RISING_TEXT)
+
+
+def _load_reading_marks_signal(risk_line: object) -> bool:
+    """True si la lectura de carga marca una senal (monotonia alta o carga en ascenso)."""
+    text = str(risk_line or "")
+    return any(signal in text for signal in LOAD_SIGNAL_TEXTS)
+
+
 def _build_professional_load_tolerance_payload(
     state: dict[str, pd.DataFrame | None],
     athlete: str,
@@ -9237,9 +9248,9 @@ def _build_professional_load_tolerance_payload(
         elif not load_evaluable:
             risk_line = _not_evaluable_text(load_eval_detail, load_eval_code)
         elif monotony_value is not None and monotony_value > 2.0:
-            risk_line = "La carga reciente parece homogénea y con riesgo de acumulación por monotonía."
+            risk_line = LOAD_SIGNAL_MONOTONY_TEXT
         elif weekly_change_pct is not None and weekly_change_pct > 10:
-            risk_line = "La carga reciente está en ascenso y conviene corroborar su tolerancia con wellness y disponibilidad."
+            risk_line = LOAD_SIGNAL_RISING_TEXT
         elif any(value is not None for value in (acwr_value, monotony_value, strain_value)):
             risk_line = "ACWR, monotonía y strain disponibles: lectura conservadora compatible con control de carga si el wellness y la calidad de sesión acompañan."
         else:
@@ -9919,9 +9930,11 @@ def _build_professional_integrated_decision_payload(
             good_confidence.append(
                 f"Las caídas en {_professional_join_labels(declines[:3])} aparecen con wellness parcial; pesan más como señal a confirmar que como conclusión cerrada."
             )
-        elif _has_text(load_fact) and not any(token in load_risk_norm for token in ("riesgo", "subdosificada", "alta")):
+        elif _has_text(load_fact) and not _load_reading_marks_signal(load_payload.get("risk_line")):
+            # Solo si la lectura de carga no marca una senal (monotonia alta o
+            # carga en ascenso): el ACWR no decide esta frase.
             good_confidence.append(
-                f"Las caídas en {_professional_join_labels(declines[:3])} no coinciden con una carga claramente fuera de rango; conviene recontrolarlas antes de sobrerreaccionar."
+                f"Las caídas en {_professional_join_labels(declines[:3])} no coinciden con una señal de carga marcada; conviene recontrolarlas antes de sobrerreaccionar."
             )
         elif _has_text(wellness_score):
             good_confidence.append(
@@ -12211,17 +12224,6 @@ def _generate_professional_profile_pdf_reportlab(
         rpe_daily_frame_cache = daily
         return rpe_daily_frame_cache.copy()
 
-    def _acwr_zone_label(value: float | None) -> str:
-        """Etiqueta de zona del PDF, delegando en el clasificador canonico.
-
-        Antes esta funcion reimplementaba los umbrales. Ahora solo traduce la
-        etiqueta canonica a su forma acentuada para lectura.
-        """
-        if value is None:
-            return PDF_MISSING_TEXT
-        canonical = classify_acwr_zone(value)
-        return ACWR_ZONE_DISPLAY_LABELS.get(canonical, canonical)
-
     def _acwr_model_frame_for_pdf() -> pd.DataFrame:
         # Se usa `calc_acwr` con el mismo registro de sesiones (Raw Workouts)
         # que alimenta `acwr_dict`: graficos, tablas y narrativa del PDF y el
@@ -12237,13 +12239,6 @@ def _generate_professional_profile_pdf_reportlab(
             pd.DatetimeIndex(reported["Date"]),
             training_dates=training_dates_for_athlete(raw_source, report_athlete),
         )
-
-    def _build_acwr_ewma_frame_for_pdf() -> pd.DataFrame:
-        result = _acwr_model_frame_for_pdf()
-        if result.empty or len(result) < 7:
-            return pd.DataFrame()
-        result["Zona"] = result["ACWR_EWMA"].map(lambda value: _acwr_zone_label(_coerce_float(value)))
-        return result
 
     def _build_monotony_strain_frame_for_pdf() -> pd.DataFrame:
         # Misma funcion que el dashboard (`calc_monotony_strain`) sobre el
@@ -12281,31 +12276,6 @@ def _generate_professional_profile_pdf_reportlab(
         image.hAlign = "LEFT"
         return image
 
-    def _build_acwr_figure(acwr_frame: pd.DataFrame) -> object | None:
-        if acwr_frame.empty:
-            return None
-        theme = _build_report_chart_theme()
-        try:
-            from charts.load_charts import chart_acwr
-            return chart_acwr(acwr_frame, report_athlete, theme=theme)
-        except Exception:
-            try:
-                import plotly.graph_objects as go
-            except Exception:
-                return None
-            fig = go.Figure()
-            fig.add_trace(
-                go.Scatter(
-                    x=acwr_frame["Date"],
-                    y=acwr_frame["ACWR_EWMA"],
-                    mode="lines",
-                    line=dict(color="#1E4D8C", width=2),
-                    name="ACWR EWMA",
-                )
-            )
-            fig.update_layout(height=420, margin=dict(l=44, r=28, t=48, b=40), xaxis=dict(title="Fecha"), yaxis=dict(title="ACWR EWMA"), showlegend=False)
-            return fig
-
     def _build_monotony_figure(monotony_frame: pd.DataFrame) -> object | None:
         if monotony_frame.empty:
             return None
@@ -12337,43 +12307,6 @@ def _generate_professional_profile_pdf_reportlab(
             fig.update_yaxes(title_text="Strain", secondary_y=False)
             fig.update_yaxes(title_text="Monotonía", secondary_y=True)
             return fig
-
-    def _append_acwr_section(target: list[object], *, compact: bool = False) -> None:
-        target.append(_p("GESTIÓN DE RIESGO", "ProfMuted"))
-        target.append(_p("Ratio Agudo:Crónico (ACWR EWMA)", "ProfSection"))
-        target.append(_p("¿Cómo se ubica la carga reciente respecto a la carga acumulada habitual?", "ProfMuted"))
-        acwr_frame = _build_acwr_ewma_frame_for_pdf()
-        if acwr_frame.empty:
-            target.append(_collapsed_box("Sin suficientes datos de carga para calcular ACWR (mínimo 7 días requeridos)."))
-            return
-        acwr_image = _plotly_chart_image(_build_acwr_figure(acwr_frame), height_mm=70 if compact else 78)
-        if acwr_image is None:
-            target.append(_collapsed_box("No se pudo renderizar el gráfico de ACWR para este reporte."))
-            return
-        target.append(acwr_image)
-        # El ultimo dia ENTRENADO, no el ultimo ACWR valido: con el ACWR no
-        # emitido, "zona actual" seria la de semanas atras.
-        latest_row = latest_training_day_row(acwr_frame)
-        latest_reason = acwr_unavailable_reason(latest_row.iloc[0]) if not latest_row.empty else ""
-        latest_acwr = _coerce_float(latest_row.iloc[0].get("ACWR_EWMA")) if not latest_row.empty else None
-        latest_coverage = (
-            coverage_from_acwr_frame(acwr_frame, latest_row.iloc[0].get("Date")) if not latest_row.empty else None
-        )
-        if latest_reason:
-            interpretation = (
-                f"Interpretación: ACWR actual oculto. {latest_reason}. Con RPE en menos del 70% de las "
-                "sesiones de 28 días el ACWR describe el registro, no la carga."
-            )
-        else:
-            interpretation = f"Interpretación: zona actual = {_acwr_zone_label(latest_acwr)}."
-            if latest_coverage is not None and latest_coverage.forming:
-                interpretation += f" ACWR con {latest_coverage.formation_text}."
-        caption = (
-            "ACWR EWMA: rango operativo habitual 0.80–1.30. Valores >1.50 sugieren exposición aguda relativamente alta y requieren revisar contexto, calendario y tolerancia individual "
-            "(Gabbett, 2016, BJSM; Hulin et al., 2016, BJSM). "
-            f"{interpretation}"
-        )
-        target.append(_box([_p(caption, "ProfMuted")], padding=5 if compact else 6))
 
     def _append_monotony_section(target: list[object], *, compact: bool = False) -> None:
         target.append(_p("Monotonía y Strain semanal", "ProfSection"))
