@@ -9702,7 +9702,6 @@ def _professional_decision_practical_lines(
     improvements = change_payload.get("improvements", []) if isinstance(change_payload.get("improvements"), list) else []
     dominant = exposure_payload.get("dominant", []) if isinstance(exposure_payload.get("dominant"), list) else []
     low_or_absent = exposure_payload.get("low_or_absent", []) if isinstance(exposure_payload.get("low_or_absent"), list) else []
-    load_risk_text = _professional_normalized_text(load_payload.get("risk_line", ""))
     wellness_risk_text = _professional_normalized_text(wellness_payload.get("compatibility", ""))
     named_metrics = [metric for metric in (context["dri"], context["eur"], context["cmj"], context["imtp"]) if _has_text(metric)]
     lead_metric = named_metrics[0] if named_metrics else (_professional_visible_metric_text(high_label) if _has_text(high_label) else "")
@@ -9751,8 +9750,10 @@ def _professional_decision_practical_lines(
                 f"Priorizar {low_label} y ordenar el bloque para recuperarlo sin perder {lead_metric or high_label or context['cmj'] or 'la cualidad dominante actual'}."
             )
             lines.append(f"Confirmar en la próxima evaluación si {low_label} se recupera de forma consistente.")
-        if _has_text(load_phrase) and any(token in load_risk_text for token in ("riesgo", "precaucion", "alto")):
-            lines.append(f"No escalar densidad ni volumen mientras {load_phrase} siga condicionando la tolerancia del bloque.")
+        # Sale solo si la lectura de carga marca una senal (monotonia alta o carga
+        # en ascenso): la misma regla que la frase de caidas, en sentido contrario.
+        if _has_text(load_phrase) and _load_reading_marks_signal(load_payload.get("risk_line")):
+            lines.append(f"No escalar densidad ni volumen mientras {load_phrase} siga marcando una señal en la lectura de carga.")
         elif dominant:
             lines.append(
                 f"Cruzar esta prioridad con los estímulos dominantes ya visibles ({_professional_join_labels(dominant)})."
@@ -9769,9 +9770,9 @@ def _professional_decision_practical_lines(
     elif "react" in profile:
         reactive_metrics = [metric for metric in (context["dri"], context["eur"], context["cmj"]) if _has_text(metric)]
         if reactive_metrics:
-            if _has_text(load_phrase) and any(token in load_risk_text for token in ("riesgo", "precaucion", "alto")):
+            if _has_text(load_phrase) and _load_reading_marks_signal(load_payload.get("risk_line")):
                 lines.append(
-                    f"Sostener {reactive_metrics[0]}{f' y {reactive_metrics[1]}' if len(reactive_metrics) > 1 else ''} sin subir el volumen pliométrico mientras {load_phrase} siga alta."
+                    f"Sostener {reactive_metrics[0]}{f' y {reactive_metrics[1]}' if len(reactive_metrics) > 1 else ''} sin subir el volumen pliométrico mientras {load_phrase} siga marcando una señal en la lectura de carga."
                 )
             else:
                 lines.append(
@@ -9782,7 +9783,7 @@ def _professional_decision_practical_lines(
             )
     elif "poca base" in profile or "fuerza" in profile or "base" in profile:
         anchor = context["imtp"] or context["cmj"] or "fuerza base"
-        if _has_text(load_phrase) and (_professional_normalized_text(load_phrase).find("subcarga") >= 0 or (_coerce_float(row.get("ACWR EWMA")) or 0) < 0.8):
+        if _has_text(load_phrase) and (_coerce_float(row.get("ACWR EWMA")) or 0) < 0.8:
             lines.append(f"Recuperar continuidad de carga y sostener {anchor} antes de progresar hacia más reactividad.")
         else:
             lines.append(f"Sostener {anchor} y transferirlo con cuidado hacia {context['cmj'] or 'la salida vertical actual'}.")
