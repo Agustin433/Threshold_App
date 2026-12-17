@@ -2185,6 +2185,12 @@ def build_executive_summary_df(
     return summary_df
 
 
+def _current_team_week_row(weekly_summaries: dict[str, object]) -> pd.Series:
+    """Fila de equipo de la semana actual (`weekly_team`): carga, wellness, monotonia y strain del equipo."""
+    current_team = _current_week_slice(weekly_summaries.get("weekly_team"))
+    return current_team.tail(1).iloc[0] if not current_team.empty else pd.Series(dtype=object)
+
+
 def _latest_eval_summary(summary_df: pd.DataFrame) -> tuple[str, str]:
     if summary_df.empty or "Fecha evaluación" not in summary_df.columns:
         return "Pendiente", "Sin evaluación útil dentro de la ventana visible."
@@ -2446,9 +2452,8 @@ def build_report_executive_sheet(
     add_row("Calidad de datos", "Estado del sistema", readiness["label"], readiness["detail"])
 
     if effective_athlete == "Todos":
-        current_team = _current_week_slice(weekly_summaries.get("weekly_team"))
         current_load = _current_week_slice(weekly_summaries.get("weekly_load"))
-        team_row = current_team.tail(1).iloc[0] if not current_team.empty else pd.Series(dtype=object)
+        team_row = _current_team_week_row(weekly_summaries)
         # Sin conteo "en precaucion/riesgo" por ACWR > 1.3: el ACWR no tiene
         # zonas (Impellizzeri et al. 2020, IJSPP 15:907).
 
@@ -4826,6 +4831,23 @@ def _audience_dashboard_cards(
     audience: str,
 ) -> list[tuple[str, str, str]]:
     completion_value = _focus_completion_value(state, report_athlete)
+    if report_athlete == "Todos":
+        # Vista de equipo: cada tarjeta es del equipo o no se muestra. Los
+        # valores son los del resumen ejecutivo de equipo (mismas funciones):
+        # wellness y monotonia de `weekly_team` y adherencia del equipo. Sin
+        # ACWR (no hay ACWR del equipo; la tabla por atleta lo muestra) ni
+        # CMJ/IMTP (no hay agregado de equipo). Sin "ultima evaluacion
+        # visible": `_latest_eval_summary` hoy dice siempre "Pendiente" (busca
+        # "Fecha evaluación" y la fila guarda la clave con mojibake).
+        team_row = _current_team_week_row(_report_weekly_summaries(state))
+        team_cards: list[tuple[str, str, str]] = []
+        if _coerce_float(team_row.get("team_wellness_mean")) is not None:
+            team_cards.append(("Wellness promedio", _display_metric(team_row.get("team_wellness_mean"), digits=1), "#2F6B52"))
+        if _coerce_float(team_row.get("team_monotony_mean")) is not None:
+            team_cards.append(("Monotonía media", _display_metric(team_row.get("team_monotony_mean"), digits=2), "#5A595B"))
+        if completion_value is not None:
+            team_cards.append(("Adherencia", completion_display_text(completion_value), "#708C9F"))
+        return team_cards[:6]
     eval_available = _row_has_eval_data(focus_row)
     load_available = _row_has_load_data(focus_row)
     wellness_available = _row_has_wellness_data(focus_row)
