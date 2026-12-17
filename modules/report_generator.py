@@ -9150,15 +9150,17 @@ def _draw_compact_professional_force_time_block(pdf: dict[str, object], payload:
     story.append(table)
 
 
-# Lecturas de carga que marcan una senal (risk_line). Las demas (lectura
-# conservadora, estable, avisos de monotonia o de bloqueo) no la marcan.
+# Lecturas de carga (risk_line) y cual marca una senal: solo la monotonia
+# alta. "En ascenso" (cambio semanal > 10%) no la marca: esa regla se revisa
+# aparte y no gana alcance. Las demas (lectura conservadora, estable, avisos
+# de monotonia o de bloqueo) tampoco.
 LOAD_SIGNAL_MONOTONY_TEXT = "La carga reciente parece homogénea y con riesgo de acumulación por monotonía."
 LOAD_SIGNAL_RISING_TEXT = "La carga reciente está en ascenso y conviene corroborar su tolerancia con wellness y disponibilidad."
-LOAD_SIGNAL_TEXTS = (LOAD_SIGNAL_MONOTONY_TEXT, LOAD_SIGNAL_RISING_TEXT)
+LOAD_SIGNAL_TEXTS = (LOAD_SIGNAL_MONOTONY_TEXT,)
 
 
 def _load_reading_marks_signal(risk_line: object) -> bool:
-    """True si la lectura de carga marca una senal (monotonia alta o carga en ascenso)."""
+    """True si la lectura de carga marca una senal: hoy, solo la monotonia alta."""
     text = str(risk_line or "")
     return any(signal in text for signal in LOAD_SIGNAL_TEXTS)
 
@@ -9750,8 +9752,8 @@ def _professional_decision_practical_lines(
                 f"Priorizar {low_label} y ordenar el bloque para recuperarlo sin perder {lead_metric or high_label or context['cmj'] or 'la cualidad dominante actual'}."
             )
             lines.append(f"Confirmar en la próxima evaluación si {low_label} se recupera de forma consistente.")
-        # Sale solo si la lectura de carga marca una senal (monotonia alta o carga
-        # en ascenso): la misma regla que la frase de caidas, en sentido contrario.
+        # Sale solo si la lectura de carga marca una senal (monotonia alta): la
+        # misma regla que la frase de caidas, en sentido contrario.
         if _has_text(load_phrase) and _load_reading_marks_signal(load_payload.get("risk_line")):
             lines.append(f"No escalar densidad ni volumen mientras {load_phrase} siga marcando una señal en la lectura de carga.")
         elif dominant:
@@ -9783,10 +9785,8 @@ def _professional_decision_practical_lines(
             )
     elif "poca base" in profile or "fuerza" in profile or "base" in profile:
         anchor = context["imtp"] or context["cmj"] or "fuerza base"
-        if _has_text(load_phrase) and (_coerce_float(row.get("ACWR EWMA")) or 0) < 0.8:
-            lines.append(f"Recuperar continuidad de carga y sostener {anchor} antes de progresar hacia más reactividad.")
-        else:
-            lines.append(f"Sostener {anchor} y transferirlo con cuidado hacia {context['cmj'] or 'la salida vertical actual'}.")
+        # El ACWR no decide frases: sin el umbral ACWR < 0.8 queda solo esta.
+        lines.append(f"Sostener {anchor} y transferirlo con cuidado hacia {context['cmj'] or 'la salida vertical actual'}.")
         lines.append(f"La señal de que funciona es que {anchor} acompañe mejor en la próxima evaluación.")
     elif dominant:
         dominant_text = _professional_join_labels(dominant)
@@ -9932,8 +9932,8 @@ def _build_professional_integrated_decision_payload(
                 f"Las caídas en {_professional_join_labels(declines[:3])} aparecen con wellness parcial; pesan más como señal a confirmar que como conclusión cerrada."
             )
         elif _has_text(load_fact) and not _load_reading_marks_signal(load_payload.get("risk_line")):
-            # Solo si la lectura de carga no marca una senal (monotonia alta o
-            # carga en ascenso): el ACWR no decide esta frase.
+            # Solo si la lectura de carga no marca una senal (monotonia alta):
+            # el ACWR no decide esta frase.
             good_confidence.append(
                 f"Las caídas en {_professional_join_labels(declines[:3])} no coinciden con una señal de carga marcada; conviene recontrolarlas antes de sobrerreaccionar."
             )

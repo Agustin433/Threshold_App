@@ -1,7 +1,8 @@
 """'No escalar densidad ni volumen mientras ...' sale solo si la lectura de carga marca una senal.
 
-Senal = monotonia alta o carga en ascenso (`_load_reading_marks_signal`, la
-misma regla que la frase de caidas en sentido contrario). Antes buscaba
+Senal = monotonia alta (`_load_reading_marks_signal`, la misma regla que la
+frase de caidas en sentido contrario). "En ascenso" no es senal (ver
+test_decline_phrase_load_signal). Antes buscaba
 "riesgo", "precaucion" o "alto" en risk_line: textos de las zonas y de las
 ramas de ACWR que se quitaron.
 
