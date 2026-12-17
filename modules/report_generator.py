@@ -2074,7 +2074,6 @@ def build_executive_summary_df(
         if isinstance(state.get("jump_df"), pd.DataFrame)
         else pd.DataFrame()
     )
-    evaluation_date_key = "Fecha evaluaci" + bytes((195, 179)).decode("latin-1") + "n"
 
     for athlete in athletes:
         load_row = _latest_acwr_row(state, athlete)
@@ -2129,16 +2128,6 @@ def build_executive_summary_df(
                 or profile_row.get("NM_Profile")
                 or (jump_row.get("NM_Profile") if jump_row is not None else None)
             )
-            visible_eval_key = next(
-                (
-                    key
-                    for key in tuple(row.keys())
-                    if str(key).startswith("Fecha evaluaci") and str(key).endswith("n")
-                ),
-                None,
-            )
-            if visible_eval_key is not None and visible_eval_key != evaluation_date_key:
-                row[evaluation_date_key] = row.pop(visible_eval_key)
             jump_summary_row = None
 
         if False and jump_summary_row is not None:
@@ -4836,9 +4825,7 @@ def _audience_dashboard_cards(
         # valores son los del resumen ejecutivo de equipo (mismas funciones):
         # wellness y monotonia de `weekly_team` y adherencia del equipo. Sin
         # ACWR (no hay ACWR del equipo; la tabla por atleta lo muestra) ni
-        # CMJ/IMTP (no hay agregado de equipo). Sin "ultima evaluacion
-        # visible": `_latest_eval_summary` hoy dice siempre "Pendiente" (busca
-        # "Fecha evaluación" y la fila guarda la clave con mojibake).
+        # CMJ/IMTP (no hay agregado de equipo).
         team_row = _current_team_week_row(_report_weekly_summaries(state))
         team_cards: list[tuple[str, str, str]] = []
         if _coerce_float(team_row.get("team_wellness_mean")) is not None:
