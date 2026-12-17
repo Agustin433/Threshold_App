@@ -7887,10 +7887,17 @@ elif active_main_view == VIEW_REPORTES:
                 st.error(cached_export_payload["pdf_error"])
             else:
                 _alert("No se pudo generar el PDF visual para la configuración actual.", "y")
-        _alert(
-            f"Reporte generado con {cached_export_payload['sheet_count']} hojas y un PDF para {cached_export_payload['audience_choice']}.",
-            "g",
-        )
+        if cached_export_payload.get("pdf_bytes") is not None:
+            _alert(
+                f"Reporte generado con {cached_export_payload['sheet_count']} hojas y un PDF para {cached_export_payload['audience_choice']}.",
+                "g",
+            )
+        else:
+            # Sin PDF: el aviso nombra solo lo que se genero (el Excel).
+            _alert(
+                f"Reporte generado con {cached_export_payload['sheet_count']} hojas. El PDF no se pudo generar.",
+                "y",
+            )
 
     # ── Qué falta para el reporte completo ──
     st.markdown("---")

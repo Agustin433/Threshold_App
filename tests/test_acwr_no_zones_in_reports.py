@@ -9,7 +9,7 @@ Las zonas solo aparecian con cobertura de RPE >= 70% (con menos, el gate
 bloquea el ACWR y no hay zona que mostrar): este test arma ese escenario con
 datos sinteticos (fecha de completado = fecha de la sesion) y revisa el texto
 completo del PDF profe (individual y equipo), del PDF atleta, del PDF cliente,
-del PDF del generador legacy (el que se usa si reportlab falla), del Excel (con
+del Excel (con
 y sin anexo tecnico) y de la vista previa de Reportes.
 """
 
@@ -131,11 +131,6 @@ class AcwrNoZonesInReportsTest(unittest.TestCase):
                     cls.outputs[f"Excel {audience} {athlete} anexo={annex}"] = _xlsx_text(rg.export_excel(sheets))
                 # Vista previa de Reportes (notas "Reporte" y "Focos").
                 insights = rg.generate_module_insights(dict(state), athlete, audience)
-                # Generador legacy: el que se usa si reportlab falla. Tambien es visible.
-                with mock.patch.object(rg, "_generate_visual_report_pdf_reportlab", return_value=None):
-                    cls.outputs[f"PDF legacy {audience} {athlete}"] = _pdf_text(
-                        rg.generate_visual_report_pdf(dict(state), athlete, audience)
-                    )
                 cls.outputs[f"Reportes {audience} {athlete}"] = "\n".join(
                     f"{note.get('title')}\n{note.get('summary')}\n" + "\n".join(map(str, note.get("focuses") or []))
                     for note in insights.values()

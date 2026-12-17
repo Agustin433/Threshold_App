@@ -6,7 +6,8 @@ crudo "legacy" (otro diseno, otra metodologia duplicada). Ahora no hay
 respaldo: `generate_visual_report_pdf` lanza `ReportBuildError` con un mensaje
 para el usuario y el detalle queda en el log. En la vista Reportes se ve
 "No se pudo generar el PDF. El error quedó registrado.", la app no se cae y
-el Excel se puede descargar igual.
+el Excel se puede descargar igual. El aviso final nombra solo las hojas del
+Excel ("Reporte generado con N hojas. El PDF no se pudo generar.").
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import os
 import shutil
 import unittest
 import uuid
+import re
 from pathlib import Path
 from unittest import mock
 
@@ -77,6 +79,10 @@ class PdfFailureWithoutLegacyTest(unittest.TestCase):
         labels = _download_labels(at)
         self.assertIn("Descargar reporte Excel", labels)
         self.assertNotIn("Descargar reporte visual PDF", labels)
+        # El aviso final nombra solo las hojas del Excel, no un PDF que no existe.
+        markdown = "\n".join(str(element.value) for element in at.markdown)
+        self.assertRegex(markdown, r"Reporte generado con \d+ hojas\. El PDF no se pudo generar\.")
+        self.assertIsNone(re.search(r"Reporte generado con \d+ hojas y un PDF", markdown))
 
     def test_reportlab_exception_shows_error_and_keeps_excel(self):
         at = self._export_with(side_effect=RuntimeError("reportlab roto (sintetico)"))
