@@ -1,3 +1,4 @@
+> Archivado el 18/12/2026: histórico, no describe el código actual. Ver CLAUDE.md.
 # Inventario Funcional Actual
 
 > Nota: este archivo es historico. Para el mapa operativo vigente, usar `PROJECT_MAP.md` y `RUNBOOK.md`.

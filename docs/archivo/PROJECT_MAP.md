@@ -1,3 +1,4 @@
+> Archivado el 18/12/2026: histórico, no describe el código actual. Ver CLAUDE.md.
 # Project Map
 
 Mapa practico del codebase actual y de sus responsabilidades reales.

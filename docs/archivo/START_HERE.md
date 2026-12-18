@@ -1,3 +1,4 @@
+> Archivado el 18/12/2026: histórico, no describe el código actual. Ver CLAUDE.md.
 # Start Here
 
 Guia unica para entender el proyecto, levantarlo localmente y decidir por donde empezar a trabajar.

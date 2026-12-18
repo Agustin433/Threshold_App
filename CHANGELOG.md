@@ -2,6 +2,17 @@
 
 Resumen acumulado del trabajo de estabilizacion y consolidacion hecho hasta este checkpoint.
 
+## 2026-12-11 a 2026-12-18 - PRs #61 a #68
+
+- #61 (11/12): rediseño visual del dashboard (tema Threshold, vistas Hoy y Atleta).
+- #62 (16/12): la semana de referencia por defecto es la última cerrada, no la semana en curso.
+- #63 (16/12): rendimiento: caché de la lectura de carga por atleta y firmas más baratas, sin cambios de salida.
+- #64 (16/12): `CLAUDE.md` con las reglas para agentes.
+- #65 (17/12): ACWR solo como contexto: sin zonas, semáforo ni rangos en el PDF y el Excel.
+- #66 (17/12): PDF de equipo: las tarjetas muestran solo agregados del equipo, no los del primer atleta.
+- #67 (17/12): Excel/PDF: fecha real de la última evaluación (no "Pendiente") y semana de referencia del dashboard en la fila de equipo.
+- #68 (18/12): sin generador PDF legacy de respaldo; si reportlab falla, error claro y el Excel sigue disponible.
+
 ## 2026-12-09 - PR W: un solo gate de ACWR y un solo perfil en todas las vistas del atleta
 
 1. Gate unico del ACWR: `load_monitoring.acwr_reading` (puro) y

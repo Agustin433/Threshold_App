@@ -1,3 +1,4 @@
+> Archivado el 18/12/2026: histórico, no describe el código actual. Ver CLAUDE.md.
 # Bitácora de la auditoría — Threshold S&C (sep–oct 2026)
 
 Este documento resume qué se cambió en la app, por qué se cambió, qué decidiste vos y qué queda pendiente. Cada bloque cita su commit en `main`.

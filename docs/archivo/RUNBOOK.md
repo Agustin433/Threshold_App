@@ -1,3 +1,4 @@
+> Archivado el 18/12/2026: histórico, no describe el código actual. Ver CLAUDE.md.
 # Runbook
 
 Guia operativa para correr la app, validar lo basico y ubicar rapido los puntos de falla mas probables.
