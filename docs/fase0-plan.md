@@ -1,6 +1,6 @@
 # Fase 0: separar el motor de Streamlit (mapa y plan)
 
-Estado: **propuesta para aprobar**. Este documento no mueve ni cambia código.
+Estado: **aprobado el 18/12/2026** (decisiones en §8). Este documento no mueve ni cambia código.
 Base: `main` en `1a69577` (PR #69, posterior a `845c05b`). Mediciones del
 18/12/2026 en un contenedor Linux, Python 3.13, `requirements.txt` del repo.
 
@@ -519,6 +519,12 @@ Cada PR: en borrador, un bloque acotado, Streamlit funcionando, verificación de
 | 11 | Hoy y Equipo con estado | `_decision_week_context`, `_hoy_panel_payload`, `_team_latest_evaluations`, `_development_profile_counts`; cálculo embebido en `_render_hoy_signals` y `render_decision_panel`. | Alto. |
 | 12 | Ingesta y barra lateral | Lógica de `_run_dataset_job`, `_run_questionnaire_raw_job`, `hydrate_*`, perfiles y guardado de evaluaciones → `ingest.py`; la sesión y los avisos se quedan. Las cadenas fijadas por tests se quedan en app.py. | Alto: escribe datos. |
 
+**Reglas de avance (aprobadas el 18/12/2026):**
+- **Un PR por vez.** Al terminar cada PR se frena y se avisa; el siguiente no
+  arranca hasta que el anterior esté revisado y mergeado.
+- **Punto de decisión después del PR 9:** se frena y se avisa antes de
+  arrancar los PR 10-12 (los de mayor riesgo).
+
 **Total estimado: 12 PRs** después de este documento (11 si se omite el 5).
 **El primero es el PR 1**: no mueve nada y es el que hace confiables los otros once.
 Los PR 2–4 se pueden revisar en cualquier orden entre sí; del 6 en adelante,
@@ -547,9 +553,13 @@ en orden.
    - Cada corrida usa una **copia fresca** del store (la app escribe en él).
    - `python scripts/output_fingerprint.py "<fecha-hora fija>" before.json` en
      `main` y `after.json` en la rama; `diff before.json after.json` vacío.
+   - Desde el PR 1 la huella incluye figuras del PDF (JSON), valores del Excel,
+     No-Plataforma y el estado de kaleido. La huella de `main` se regenera con el
+     script nuevo en el mismo entorno, y el estado de kaleido se registra en las dos.
 4. **Benchmark**: `scripts/benchmark_views.py`, dos pasadas intercaladas
-   (main, rama, main, rama). Criterio que propongo (no está en CLAUDE.md, decidilo
-   vos): ninguna vista más lenta que la peor de las dos pasadas de `main` + 10%.
+   (main, rama, main, rama). Criterio aprobado: ninguna vista más lenta que la
+   peor de las dos pasadas de `main` + 10%. Si una vista lo supera, se repite la
+   medición antes de declararla regresión y se informan las dos corridas.
 5. **Importación sin Streamlit** (desde el PR 1): el test nuevo en verde, con la
    lista ampliada en cada PR que suma módulos al motor.
 
@@ -624,14 +634,19 @@ Fuentes de los límites: [Lambda quotas](https://docs.aws.amazon.com/lambda/late
 
 ---
 
-## 8. Qué necesito que decidas antes del PR 1
+## 8. Decisiones (respondidas el 18/12/2026)
 
-1. **Aprobar no mover `modules/` en fase 0** (§4). Es la decisión que más
-   condiciona el resto.
-2. **Criterio de "no más lento"** del benchmark (propuesta: peor pasada de
-   `main` + 10%).
-3. **Borrar el código muerto (PR 5)** o dejarlo (no afecta al motor, pero son
-   ~710 líneas que confunden a quien lea app.py).
-4. **Extender la huella** a imágenes del PDF, Excel y No-Plataforma (PR 1). Es
-   un cambio en `scripts/output_fingerprint.py` (no es un test), y cambia el
-   formato del JSON: la huella de `main` hay que regenerarla con el script nuevo.
+1. **`modules/` queda donde está en la fase 0.** Aprobado.
+2. **Criterio de "no más lento":** peor pasada de `main` + 10% por vista.
+   Si una vista lo supera, repetir la medición antes de declararla regresión e
+   informar las dos corridas.
+3. **Borrar el código muerto (PR 5):** aprobado. Antes de borrar cada una de las
+   26 funciones redefinidas, verificar que ningún código de nivel superior la
+   llame **entre su `def` y la reasignación** (app.py corre de arriba hacia
+   abajo: en ese tramo la versión "muerta" está viva). La verificación se lista
+   por función en el PR.
+4. **Extender la huella** (imágenes del PDF por JSON de figura, valores del
+   Excel, No-Plataforma): aprobado, en el PR 1. La huella de `main` se regenera
+   con el script nuevo, en el mismo entorno, registrando el estado de kaleido en
+   ambas.
+5. **Punto de decisión después del PR 9** y **un PR por vez** (ver §5).
