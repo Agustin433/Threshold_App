@@ -7,9 +7,11 @@ completo de los PDF y athlete_load_readout(...) de cada atleta. Unica
 normalizacion: el hash de version del codigo (cambia con cada commit).
 
 Desde la fase 0 (PR 1) tambien guarda, sin cambiar las entradas anteriores:
+* `PDF/...` de equipo ("Todos", profe) y de cliente de los mismos atletas;
 * `PDF_figuras/...`: hash del JSON de cada figura plotly que el PDF manda a
   renderizar, ANTES del render (no depende de que haya Chromium);
-* `Excel/...`: valores de cada hoja del Excel exportable (sin estilos);
+* `Excel/...`: valores de cada hoja del Excel exportable (sin estilos), por
+  atleta (profe, atleta, cliente) y de equipo ("Todos", profe);
 * `No-Plataforma/...`: la vista No-Plataforma (analisis por atleta y carga MyJump);
 * `kaleido`: si kaleido estaba activo. Dos huellas solo se comparan si su
   estado de kaleido coincide (con y sin Chromium el PDF sale distinto).
@@ -160,18 +162,21 @@ with frozen_app_now(NOW), \
         })
         return png
 
+    def _pdf_entries(athlete: str, audience: str) -> None:
+        figure_log.clear()
+        with mock.patch.object(rg, "_plotly_figure_to_png_bytes", _spy_figure_to_png):
+            pdf = rg.generate_visual_report_pdf(dict(state), athlete, audience)
+        result[f"PDF_figuras/{audience}/{athlete}"] = list(figure_log)
+        reader = PdfReader(BytesIO(pdf))
+        result[f"PDF/{audience}/{athlete}"] = {
+            "pages": len(reader.pages),
+            "text": [norm(page.extract_text() or "") for page in reader.pages],
+            "images": [sorted(hashlib.sha1(img.data).hexdigest() for img in page.images) for page in reader.pages],
+        }
+
     for athlete in athletes:
         for audience in ("profe", "atleta"):
-            figure_log.clear()
-            with mock.patch.object(rg, "_plotly_figure_to_png_bytes", _spy_figure_to_png):
-                pdf = rg.generate_visual_report_pdf(dict(state), athlete, audience)
-            result[f"PDF_figuras/{audience}/{athlete}"] = list(figure_log)
-            reader = PdfReader(BytesIO(pdf))
-            result[f"PDF/{audience}/{athlete}"] = {
-                "pages": len(reader.pages),
-                "text": [norm(page.extract_text() or "") for page in reader.pages],
-                "images": [sorted(hashlib.sha1(img.data).hexdigest() for img in page.images) for page in reader.pages],
-            }
+            _pdf_entries(athlete, audience)
     all_athletes = sorted(set(state["rpe_df"]["Athlete"].astype(str)))
     snapshot_state = {k: at.session_state[k] for k in (
         "rpe_df", "wellness_df", "completion_df", "rep_load_df", "raw_df", "prepared_raw_df", "session_notes_df",
@@ -187,16 +192,21 @@ with frozen_app_now(NOW), \
     # que ya se comparaban.
     from openpyxl import load_workbook
 
-    for athlete in athletes:
-        for audience in ("profe", "atleta"):
-            sheets = rg.build_report_sheets(dict(state), athlete, report_audience=audience)
-            workbook = load_workbook(BytesIO(rg.export_excel(sheets)), read_only=True, data_only=True)
-            result[f"Excel/{audience}/{athlete}"] = {
-                sheet.title: [[norm(cell) if isinstance(cell, str) else jsonable(cell) for cell in row]
-                              for row in sheet.iter_rows(values_only=True)]
-                for sheet in workbook.worksheets
-            }
-            workbook.close()
+    # PDF de equipo ("Todos", profe) y PDF de cliente de los mismos atletas.
+    for athlete, audience in [("Todos", "profe"), *((athlete, "cliente") for athlete in athletes)]:
+        _pdf_entries(athlete, audience)
+
+    excel_scopes = [(athlete, audience) for athlete in athletes for audience in ("profe", "atleta", "cliente")]
+    excel_scopes.append(("Todos", "profe"))
+    for athlete, audience in excel_scopes:
+        sheets = rg.build_report_sheets(dict(state), athlete, report_audience=audience)
+        workbook = load_workbook(BytesIO(rg.export_excel(sheets)), read_only=True, data_only=True)
+        result[f"Excel/{audience}/{athlete}"] = {
+            sheet.title: [[norm(cell) if isinstance(cell, str) else jsonable(cell) for cell in row]
+                          for row in sheet.iter_rows(values_only=True)]
+            for sheet in workbook.worksheets
+        }
+        workbook.close()
 
     nav(at, "No-Plataforma")
     at.session_state["noplat_tab"] = "Análisis No-Plataforma"
