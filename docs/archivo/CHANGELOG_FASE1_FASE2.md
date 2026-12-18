@@ -1,3 +1,4 @@
+> Archivado el 18/12/2026: histórico, no describe el código actual. Ver CLAUDE.md.
 # Changelog Fase 1 y Fase 2
 
 ## 1. Contexto inicial

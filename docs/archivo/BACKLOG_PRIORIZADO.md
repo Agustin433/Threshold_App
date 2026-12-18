@@ -1,3 +1,4 @@
+> Archivado el 18/12/2026: histórico, no describe el código actual. Ver CLAUDE.md.
 # Backlog Priorizado - Threshold S&C
 
 > Nota: este backlog sigue siendo util como roadmap, pero `PROJECT_MAP.md` y `RUNBOOK.md` describen mejor el estado operativo actual.

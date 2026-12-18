@@ -1,3 +1,4 @@
+> Archivado el 18/12/2026: histórico, no describe el código actual. Ver CLAUDE.md.
 # Smoke Test Checklist
 
 Checklist manual de validacion rapida para confirmar que la app sigue operativa despues de cambios o antes de compartir el repo.

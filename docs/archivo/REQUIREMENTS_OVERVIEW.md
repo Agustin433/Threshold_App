@@ -1,3 +1,4 @@
+> Archivado el 18/12/2026: histórico, no describe el código actual. Ver CLAUDE.md.
 # Requirements Overview
 
 Este documento explica las dependencias reales del proyecto, para que se usan y que falta declarar hoy.
