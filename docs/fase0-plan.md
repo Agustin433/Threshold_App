@@ -554,12 +554,15 @@ en orden.
    - `python scripts/output_fingerprint.py "<fecha-hora fija>" before.json` en
      `main` y `after.json` en la rama; `diff before.json after.json` vacío.
    - Desde el PR 1 la huella incluye figuras del PDF (JSON), valores del Excel,
-     No-Plataforma y el estado de kaleido. La huella de `main` se regenera con el
+     No-Plataforma, el PDF de equipo ("Todos", profe), el PDF de cliente de los
+     mismos 3 atletas, el Excel de equipo y el estado de kaleido. La huella de `main` se regenera con el
      script nuevo en el mismo entorno, y el estado de kaleido se registra en las dos.
-4. **Benchmark**: `scripts/benchmark_views.py`, dos pasadas intercaladas
-   (main, rama, main, rama). Criterio aprobado: ninguna vista más lenta que la
-   peor de las dos pasadas de `main` + 10%. Si una vista lo supera, se repite la
-   medición antes de declararla regresión y se informan las dos corridas.
+4. **Benchmark** (criterio del 18/12/2026, reemplaza al anterior):
+   `scripts/benchmark_views.py`, 3 rondas intercaladas (main, rama, main, rama,
+   main, rama). Se comparan las **medianas** por vista. Hay regresión solo si la
+   mediana de la rama supera **a la vez** `mediana_main × 1,10` **y**
+   `mediana_main + 0,3 s`. Los PRs que no cambian código que ejecuta la app
+   (docs, tests, scripts) no corren benchmark.
 5. **Importación sin Streamlit** (desde el PR 1): el test nuevo en verde, con la
    lista ampliada en cada PR que suma módulos al motor.
 
@@ -637,9 +640,12 @@ Fuentes de los límites: [Lambda quotas](https://docs.aws.amazon.com/lambda/late
 ## 8. Decisiones (respondidas el 18/12/2026)
 
 1. **`modules/` queda donde está en la fase 0.** Aprobado.
-2. **Criterio de "no más lento":** peor pasada de `main` + 10% por vista.
-   Si una vista lo supera, repetir la medición antes de declararla regresión e
-   informar las dos corridas.
+2. **Criterio de "no más lento"** (actualizado el 18/12/2026, después del PR 1,
+   donde `main` contra sí mismo rompía el criterio anterior en 4 vistas):
+   3 rondas intercaladas, medianas por vista; regresión solo si la mediana de la
+   rama supera a la vez `mediana_main × 1,10` y `mediana_main + 0,3 s`. Sin
+   benchmark en PRs que no cambian código que ejecuta la app (docs, tests,
+   scripts). Ver §5.1.
 3. **Borrar el código muerto (PR 5):** aprobado. Antes de borrar cada una de las
    26 funciones redefinidas, verificar que ningún código de nivel superior la
    llame **entre su `def` y la reasignación** (app.py corre de arriba hacia
