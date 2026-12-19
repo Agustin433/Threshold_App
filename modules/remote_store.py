@@ -10,9 +10,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from typing import Any, Callable
+
 import numpy as np
 import pandas as pd
-import streamlit as st
 
 from local_store import DATASET_SPECS, normalize_athlete_name
 from modules.data_loader import EVALUATION_DB_COLUMN_MAP, EVALUATION_PERSIST_COLUMNS, SUPABASE_EVALUATIONS_TABLE
@@ -41,13 +42,33 @@ _JUMP_DJ_CONTEXT_FIELDS = ("DJ_cm", "DJ_tc_ms", "DJ_RSI", "DJ_drop_height_cm")
 _JUMP_DJ_CLEAR_FIELDS = ("DJ_drop_height_cm",)
 
 
-def _get_secret_or_env(name: str, default=None):
-    try:
-        if name in st.secrets:
-            return st.secrets[name]
-    except Exception:
-        pass
+SecretProvider = Callable[[str, Any], Any]
+
+
+def _env_secret_provider(name: str, default=None):
+    """Proveedor por defecto (motor, scripts, servicio): solo variables de entorno."""
     return os.getenv(name, default)
+
+
+_secret_provider: SecretProvider = _env_secret_provider
+
+
+def set_secret_provider(provider: SecretProvider | None) -> SecretProvider:
+    """Registra el proveedor de secretos y devuelve el anterior.
+
+    El motor no conoce Streamlit: por defecto lee el entorno. app.py registra
+    al arrancar modules.streamlit_secrets.streamlit_secret_or_env, que mira
+    st.secrets primero y despues el entorno (la misma precedencia que tenia
+    esta funcion antes de la fase 0). None vuelve al proveedor por defecto.
+    """
+    global _secret_provider
+    previous = _secret_provider
+    _secret_provider = provider if provider is not None else _env_secret_provider
+    return previous
+
+
+def _get_secret_or_env(name: str, default=None):
+    return _secret_provider(name, default)
 
 
 # Sin fallback a SUPABASE_ANON_KEY a proposito: anon no tiene grants ni

@@ -193,6 +193,15 @@ def main() -> None:
     try:
         from modules.remote_store import save_remote_dataset, supabase_dataset_store_enabled
 
+        try:
+            # Antes de la fase 0 remote_store leia st.secrets (secrets.toml)
+            # tambien desde scripts; se conserva registrando el mismo proveedor.
+            from modules.streamlit_secrets import register_streamlit_secret_provider
+
+            register_streamlit_secret_provider()
+        except ImportError:
+            pass
+
         if supabase_dataset_store_enabled():
             stats = save_remote_dataset("athlete_profile_df", merged)
             print(f"\nSupabase: {stats.get('upserted', 0)} fila(s) sincronizada(s).")

@@ -49,6 +49,11 @@ from modules.page_state import ensure_page_state
 from modules.persistence_guard import render_persistence_banners
 from modules.evaluation_rules import CHANGE_THRESHOLD_CAPTION
 from modules.page_visuals import build_page_theme
+from modules.streamlit_secrets import register_streamlit_secret_provider
+
+# Esta pagina se puede abrir directo (sin pasar por app.py): registra el mismo
+# proveedor de secretos que app.py para leer st.secrets antes que el entorno.
+register_streamlit_secret_provider()
 
 
 SELECTED_METRIC_CONFIG = [
