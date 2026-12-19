@@ -283,6 +283,12 @@ from modules.remote_store import (
     supabase_dataset_store_enabled,
     supabase_evaluations_enabled,
 )
+from modules.streamlit_secrets import register_streamlit_secret_provider
+
+# El motor lee solo el entorno; la app suma st.secrets delante (misma
+# precedencia que antes de la fase 0). Tiene que correr antes de cualquier
+# lectura de configuracion de Supabase.
+register_streamlit_secret_provider()
 from modules.persistence_guard import (
     clear_remote_save_failure,
     record_remote_save_failure,
