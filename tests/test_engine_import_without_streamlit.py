@@ -2,9 +2,18 @@
 
 Se importa cada modulo del motor en un proceso aparte con
 `sys.modules["streamlit"] = None`: cualquier `import streamlit` (directo o
-transitivo, al importar) falla con ImportError. La lista es la del estado
-actual (docs/fase0-plan.md, seccion 1); los PRs siguientes que liberen otros
-modulos agregan su propio test, sin tocar este.
+transitivo, al importar) falla con ImportError.
+
+Que se importa:
+* REQUIRED_MODULES: `local_store`, `charts/` y los modulos de `modules/` que
+  ya importaban sin Streamlit (docs/fase0-plan.md, seccion 1). Es el minimo
+  obligatorio: si alguno deja de importar, el test falla.
+* Todos los .py de `threshold_engine/` (recursivo), descubiertos solos: un
+  archivo nuevo del motor entra al chequeo sin tocar este test. Si el
+  descubrimiento no encuentra ningun modulo, el test falla (no pasa en vacio).
+
+Unica modificacion de este test (PR 3 de la fase 0, aprobada el 19/12/2026):
+la lista fija de threshold_engine/ paso a descubrimiento automatico.
 """
 from __future__ import annotations
 
@@ -18,8 +27,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-ENGINE_MODULES = (
-    "threshold_engine",
+ENGINE_PACKAGE = ROOT / "threshold_engine"
+
+REQUIRED_MODULES = (
     "local_store",
     "charts",
     "charts.athlete_charts",
@@ -81,6 +91,15 @@ _PROBE = textwrap.dedent(
 )
 
 
+def discover_engine_modules(package_dir: Path = ENGINE_PACKAGE) -> tuple[str, ...]:
+    """Nombres importables de todos los .py de threshold_engine/ (recursivo)."""
+    names = set()
+    for path in package_dir.rglob("*.py"):
+        parts = path.relative_to(package_dir.parent).with_suffix("").parts
+        names.add(".".join(parts[:-1] if parts[-1] == "__init__" else parts))
+    return tuple(sorted(names))
+
+
 def _probe(modules: tuple[str, ...]) -> dict:
     import json
 
@@ -101,20 +120,19 @@ def _probe(modules: tuple[str, ...]) -> dict:
 
 class EngineImportsWithoutStreamlitTest(unittest.TestCase):
     def test_engine_modules_import_without_streamlit(self):
-        outcome = _probe(ENGINE_MODULES)
+        discovered = discover_engine_modules()
+        self.assertTrue(discovered, "No se encontro ningun modulo en threshold_engine/")
+        outcome = _probe(REQUIRED_MODULES + discovered)
         self.assertEqual(outcome["failures"], {}, "Un modulo del motor necesita Streamlit para importarse")
         self.assertEqual(outcome["streamlit_loaded"], [])
 
-    def test_every_engine_file_is_listed(self):
-        """Un archivo nuevo en threshold_engine/ entra al chequeo (si no, el test no lo ve)."""
-        listed = set(ENGINE_MODULES)
-        for path in (ROOT / "threshold_engine").rglob("*.py"):
-            parts = path.relative_to(ROOT).with_suffix("").parts
-            name = ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
-            self.assertIn(name, listed, f"{name} no esta en ENGINE_MODULES")
+    def test_discovery_finds_the_engine_package(self):
+        discovered = discover_engine_modules()
+        self.assertIn("threshold_engine", discovered)
+        self.assertTrue(all(name.startswith("threshold_engine") for name in discovered), discovered)
 
     def test_engine_package_has_no_streamlit_text(self):
-        for path in (ROOT / "threshold_engine").rglob("*.py"):
+        for path in ENGINE_PACKAGE.rglob("*.py"):
             source = path.read_text(encoding="utf-8")
             self.assertNotIn("import streamlit", source, str(path))
             self.assertNotIn("from streamlit", source, str(path))
