@@ -31,6 +31,10 @@ PDF atleta tienen que decir lo mismo que el dashboard.
   de objeto.
 - Tema visual: .streamlit/config.toml + modules/ui_theme.py. El color de
   texto sobre fondos oscuros nunca depende de un data-testid.
+- Secretos de Supabase: el motor lee solo el entorno. Todo punto de
+  entrada de Streamlit o script que necesite .streamlit/secrets.toml
+  llama a register_streamlit_secret_provider() antes de leer
+  configuración (modules/streamlit_secrets.py).
 
 ## Cómo trabajar
 - Medir antes de optimizar (scripts/benchmark_views.py, dos pasadas

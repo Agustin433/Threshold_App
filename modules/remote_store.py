@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 from collections import Counter
+import logging
 import os
 import hashlib
 import urllib.error
 import urllib.parse
 import urllib.request
 
+from pathlib import Path
 from typing import Any, Callable
 
 import numpy as np
@@ -67,8 +69,39 @@ def set_secret_provider(provider: SecretProvider | None) -> SecretProvider:
     return previous
 
 
+logger = logging.getLogger(__name__)
+
+_SUPABASE_SECRET_PREFIXES = ("SUPABASE_", "THRESHOLD_SUPABASE_")
+_secrets_toml_warning_emitted = False
+
+
+def _warn_if_secrets_toml_ignored(name: str) -> None:
+    """Aviso unico por proceso: hay secrets.toml pero nadie registro el proveedor.
+
+    Solo avisa; no cambia el valor devuelto ni la precedencia.
+    """
+    global _secrets_toml_warning_emitted
+    if _secrets_toml_warning_emitted or not name.startswith(_SUPABASE_SECRET_PREFIXES):
+        return
+    secrets_path = Path.cwd() / ".streamlit" / "secrets.toml"
+    if not secrets_path.is_file():
+        return
+    _secrets_toml_warning_emitted = True
+    logger.warning(
+        "Existe %s pero no se registro el proveedor de secretos de Streamlit: "
+        "remote_store lee solo variables de entorno y no encontro %s. "
+        "Llamar a modules.streamlit_secrets.register_streamlit_secret_provider() "
+        "antes de leer configuracion si se necesita secrets.toml.",
+        secrets_path,
+        name,
+    )
+
+
 def _get_secret_or_env(name: str, default=None):
-    return _secret_provider(name, default)
+    provider = _secret_provider
+    if provider is _env_secret_provider and name not in os.environ:
+        _warn_if_secrets_toml_ignored(name)
+    return provider(name, default)
 
 
 # Sin fallback a SUPABASE_ANON_KEY a proposito: anon no tiene grants ni
